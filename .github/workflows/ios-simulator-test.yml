@@ -11,9 +11,6 @@ on:
         description: "Reuse the simulator app from this earlier run id (skips the ~15 min build)"
         required: false
         default: ""
-  push:
-    branches: [main]
-    paths-ignore: ["**.md"]
 
 permissions:
   contents: read
