@@ -19,7 +19,12 @@ final class PencilCanvasView: ExpoView, PKCanvasViewDelegate, UIPencilInteractio
     canvas.isOpaque = false
     // The page list scrolls; the canvas itself never does.
     canvas.isScrollEnabled = false
+    #if targetEnvironment(simulator)
+    // The simulator has no Apple Pencil; let mouse/finger input draw so UI tests can sketch.
+    canvas.drawingPolicy = .anyInput
+    #else
     canvas.drawingPolicy = .pencilOnly
+    #endif
     canvas.delegate = self
     canvas.overrideUserInterfaceStyle = .light
     addSubview(canvas)

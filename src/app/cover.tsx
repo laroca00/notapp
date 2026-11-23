@@ -52,7 +52,7 @@ export default function CoverRoute() {
             </Pressable>
           ),
           headerRight: () => (
-            <Pressable onPress={save} disabled={saving} hitSlop={10}>
+            <Pressable onPress={save} disabled={saving} hitSlop={10} testID="cover-save">
               <Text style={{ color: colors.tint, fontSize: 17, fontWeight: '600', opacity: saving ? 0.4 : 1 }}>
                 {id ? 'Kaydet' : 'Oluştur'}
               </Text>
@@ -94,6 +94,7 @@ export default function CoverRoute() {
             <TextInput
               value={title}
               onChangeText={setTitle}
+              testID="cover-title"
               placeholder="Örn. Kimya 11"
               placeholderTextColor={colors.tertiaryLabel}
               autoFocus={!id}
@@ -105,6 +106,7 @@ export default function CoverRoute() {
             <TextInput
               value={coverText}
               onChangeText={setCoverText}
+              testID="cover-text"
               placeholder="Bu defterde ne olduğunu yaz: konular, dönem, ders…"
               placeholderTextColor={colors.tertiaryLabel}
               multiline

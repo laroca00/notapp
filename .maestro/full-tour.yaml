@@ -1,0 +1,146 @@
+# Walks through every feature on an iPad simulator and screenshots each step.
+# Runs in CI (.github/workflows/ios-simulator-test.yml). Screenshots and a
+# video end up in the "simulator-test-results" artifact.
+appId: com.notapp.defter
+---
+- launchApp:
+    clearState: true
+- startRecording: tour
+- extendedWaitUntil:
+    visible: "Henüz defter yok"
+    timeout: 30000
+- takeScreenshot: 01-kutuphane-bos
+
+# 1) Notebook with a cover description
+- tapOn: "Yeni defter"
+- tapOn:
+    id: "cover-title"
+- inputText: "Biyoloji"
+- tapOn:
+    id: "cover-text"
+- inputText: "Fotosentez, hucre, genetik"
+- takeScreenshot: 02-kapak-formu
+- tapOn:
+    id: "cover-save"
+- extendedWaitUntil:
+    visible: "Geri al"
+    timeout: 15000
+- takeScreenshot: 03-bos-sayfa
+
+# 2) Draw on the page (the simulator lets the mouse draw; on iPad only Pencil draws)
+- swipe:
+    start: 20%, 30%
+    end: 70%, 32%
+    duration: 800
+- swipe:
+    start: 25%, 36%
+    end: 60%, 45%
+    duration: 800
+- swipe:
+    start: 30%, 50%
+    end: 30%, 40%
+    duration: 600
+- takeScreenshot: 04-cizim
+
+# 3) Switch pen with one tap and open the pen editor with a long press
+- tapOn: "Kalem #e02424"
+- swipe:
+    start: 20%, 55%
+    end: 70%, 57%
+    duration: 800
+- longPressOn: "Kalem #1a56db"
+- takeScreenshot: 05-kalem-ayari
+- tapOn:
+    point: 50%, 95%
+- takeScreenshot: 06-kirmizi-cizim
+
+# 4) Typed text block
+- tapOn: "Klavyeyle yaz"
+- tapOn:
+    point: 50%, 70%
+- inputText: "Kloroplastlarda ışık enerjisi kimyasal enerjiye donusur"
+- hideKeyboard
+- takeScreenshot: 07-klavye-metni
+
+# 5) AI panel (no Apple Intelligence on CI simulators: it should explain why)
+- tapOn: "Yapay zekâya sor"
+- takeScreenshot: 08-ai-paneli
+- tapOn: "Kapat"
+
+# 6) Unlimited pages
+- tapOn: "Klavyeyle yaz"
+- scrollUntilVisible:
+    element: "Yeni sayfa"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Yeni sayfa"
+- takeScreenshot: 09-ikinci-sayfa
+
+# Back to the library
+- tapOn: "Defterler|Back|Geri"
+- extendedWaitUntil:
+    visible: "Biyoloji.*"
+    timeout: 10000
+
+# 7) Second notebook to merge later
+- tapOn: "Yeni defter"
+- tapOn:
+    id: "cover-title"
+- inputText: "Kimya"
+- tapOn:
+    id: "cover-save"
+- extendedWaitUntil:
+    visible: "Geri al"
+    timeout: 15000
+- tapOn: "Klavyeyle yaz"
+- tapOn:
+    point: 50%, 40%
+- inputText: "Mol kutlesi ve Avogadro sayisi"
+- hideKeyboard
+- tapOn: "Defterler|Back|Geri"
+- extendedWaitUntil:
+    visible: "Kimya.*"
+    timeout: 10000
+- takeScreenshot: 10-kutuphane-iki-defter
+
+# 8) Search: "isik" must find "ışık" (Turkish letters folded)
+- tapOn: "Notlarında ara"
+- inputText: "isik"
+- extendedWaitUntil:
+    visible: ".*Kloroplast.*"
+    timeout: 10000
+- takeScreenshot: 11-arama-isik
+- eraseText: 10
+- inputText: "avogadro"
+- extendedWaitUntil:
+    visible: ".*Avogadro.*"
+    timeout: 10000
+- takeScreenshot: 12-arama-avogadro
+- tapOn: "Cancel|Vazgeç|İptal"
+
+# 9) Merge the two notebooks without leaving the app
+- tapOn: "Seç"
+- tapOn: "Biyoloji.*"
+- tapOn: "Kimya.*"
+- takeScreenshot: 13-secim
+- tapOn: "Birleştir.*"
+- extendedWaitUntil:
+    visible:
+      id: "merge-confirm"
+    timeout: 10000
+- takeScreenshot: 14-birlestir-ekrani
+- tapOn:
+    id: "merge-confirm"
+- extendedWaitUntil:
+    visible: "Geri al"
+    timeout: 15000
+- takeScreenshot: 15-birlesmis-defter
+- tapOn: "Defterler|Back|Geri"
+- assertNotVisible: "Kimya.*"
+- takeScreenshot: 16-kutuphane-birlesmis
+
+# 10) Rotation
+- setOrientation: LANDSCAPE_LEFT
+- takeScreenshot: 17-yatay
+- setOrientation: PORTRAIT
+- stopRecording

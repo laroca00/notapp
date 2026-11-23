@@ -1,0 +1,114 @@
+# Tests the app without an iPad: builds for the iOS Simulator, boots an iPad Air
+# simulator, and runs the Maestro tour in .maestro/ (create notebook, draw,
+# type, AI panel, search, merge, rotate). Screenshots, the video, device logs
+# and a zipped simulator .app (usable on appetize.io) are uploaded as artifacts.
+name: iOS simulator test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+
+jobs:
+  simulator:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - run: npm ci
+
+      - name: Unit tests and typecheck
+        run: |
+          npx jest
+          npx tsc --noEmit
+
+      - name: Generate native iOS project
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Install CocoaPods
+        working-directory: ios
+        run: pod install
+
+      - name: Build for simulator (Release, JS bundled)
+        run: |
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath build \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build | tail -n 40
+          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Boot iPad Air simulator
+        run: |
+          xcrun simctl list devices available
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devs = [d for rt, ds in json.load(sys.stdin)["devices"].items() if "iOS" in rt for d in ds]
+          pick = [d for d in devs if d["name"].startswith("iPad Air")] or [d for d in devs if d["name"].startswith("iPad")]
+          print(pick[-1]["udid"])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          APP=$(ls -d build/Build/Products/Release-iphonesimulator/*.app | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          (cd "$(dirname "$APP")" && zip -qry "$GITHUB_WORKSPACE/Defter-simulator.zip" "$(basename "$APP")")
+
+      - name: Install Maestro
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Run UI tour
+        id: tour
+        continue-on-error: true
+        run: |
+          mkdir -p results
+          xcrun simctl spawn "$UDID" log stream --style compact --predicate 'process == "Defter"' > results/device.log 2>&1 &
+          maestro --device "$UDID" test .maestro/full-tour.yaml \
+            --test-output-dir results --format junit --output results/report.xml
+
+      - name: Collect screenshots and crash logs
+        if: always()
+        run: |
+          mkdir -p results/screenshots
+          find . -maxdepth 1 -name "*.png" -exec mv {} results/screenshots/ \; || true
+          find results -name "*.png" -not -path "results/screenshots/*" -exec cp {} results/screenshots/ \; || true
+          find . -maxdepth 1 -name "*.mp4" -exec mv {} results/ \; || true
+          cp ~/Library/Logs/DiagnosticReports/Defter* results/ 2>/dev/null || true
+          ls -R results | head -100
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-test-results
+          path: results
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Defter-simulator-app
+          path: Defter-simulator.zip
+          retention-days: 14
+
+      - name: Fail if the tour failed
+        if: steps.tour.outcome == 'failure'
+        run: exit 1

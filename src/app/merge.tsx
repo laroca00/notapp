@@ -80,6 +80,7 @@ export default function MergeRoute() {
       </View>
       <Pressable
         onPress={merge}
+        testID="merge-confirm"
         disabled={busy || !target || items.length < 2}
         style={({ pressed }) => ({
           backgroundColor: colors.tint,
