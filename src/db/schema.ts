@@ -1,0 +1,54 @@
+import type { Db } from './types';
+
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE notebooks (
+    id TEXT PRIMARY KEY NOT NULL,
+    title TEXT NOT NULL,
+    cover_text TEXT NOT NULL DEFAULT '',
+    cover_color TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE pages (
+    id TEXT PRIMARY KEY NOT NULL,
+    notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,
+    order_index INTEGER NOT NULL,
+    drawing TEXT,
+    ocr_text TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX pages_notebook ON pages(notebook_id, order_index);
+  CREATE TABLE blocks (
+    id TEXT PRIMARY KEY NOT NULL,
+    page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    type TEXT NOT NULL CHECK (type IN ('text', 'image')),
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    ocr_text TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX blocks_page ON blocks(page_id);
+  -- folded: Turkish-folded text that is matched; original: shown in results.
+  CREATE VIRTUAL TABLE search_fts USING fts5(
+    kind UNINDEXED, notebook_id UNINDEXED, page_id UNINDEXED, original UNINDEXED, folded,
+    tokenize = 'unicode61 remove_diacritics 2'
+  );
+  `,
+  `
+  CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+  `,
+];
+
+export async function migrate(db: Db): Promise<void> {
+  await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version', []);
+  let version = row?.user_version ?? 0;
+  while (version < MIGRATIONS.length) {
+    const sql = MIGRATIONS[version];
+    await db.withTransactionAsync(async () => {
+      await db.execAsync(sql);
+    });
+    version += 1;
+    await db.execAsync(`PRAGMA user_version = ${version}`);
+  }
+}
