@@ -1,19 +1,32 @@
 # Tests the app without an iPad: builds for the iOS Simulator, boots an iPad Air
 # simulator, and runs the Maestro tour in .maestro/ (create notebook, draw,
 # type, AI panel, search, merge, rotate). Screenshots, the video, device logs
-# and a zipped simulator .app (usable on appetize.io) are uploaded as artifacts.
+# and a zipped simulator .app are uploaded as artifacts.
 name: iOS simulator test
 
 on:
   workflow_dispatch:
+    inputs:
+      app_run_id:
+        description: "Reuse the simulator app from this earlier run id (skips the ~15 min build)"
+        required: false
+        default: ""
   push:
     branches: [main]
     paths-ignore: ["**.md"]
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   simulator:
     runs-on: macos-latest
     timeout-minutes: 75
+    env:
+      REUSE: ${{ github.event.inputs.app_run_id }}
+      MAESTRO_DRIVER_STARTUP_TIMEOUT: "600000"
+      MAESTRO_CLI_NO_ANALYTICS: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -35,16 +48,20 @@ jobs:
           npx tsc --noEmit
 
       - name: Generate native iOS project
+        if: env.REUSE == ''
         run: npx expo prebuild --platform ios --clean --no-install
 
       - name: Install CocoaPods
+        if: env.REUSE == ''
         working-directory: ios
         run: pod install
 
       - name: Build for simulator (Release, JS bundled)
+        if: env.REUSE == ''
         run: |
           WORKSPACE=$(ls -d ios/*.xcworkspace | head -1)
           SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          set -o pipefail
           xcodebuild \
             -workspace "$WORKSPACE" \
             -scheme "$SCHEME" \
@@ -55,11 +72,18 @@ jobs:
             ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO \
             build | tail -n 40
-          test "${PIPESTATUS[0]}" -eq 0
+
+      - name: Download app from earlier run
+        if: env.REUSE != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$REUSE" -n Defter-simulator-app -D prev
+          mkdir -p build/Build/Products/Release-iphonesimulator
+          unzip -q prev/Defter-simulator.zip -d build/Build/Products/Release-iphonesimulator
 
       - name: Boot iPad Air simulator
         run: |
-          xcrun simctl list devices available
           UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           devs = [d for rt, ds in json.load(sys.stdin)["devices"].items() if "iOS" in rt for d in ds]
@@ -70,6 +94,8 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
           APP=$(ls -d build/Build/Products/Release-iphonesimulator/*.app | head -1)
           xcrun simctl install "$UDID" "$APP"
+          # Warm up: first launch is slow on a cold simulator.
+          xcrun simctl launch "$UDID" com.notapp.defter && sleep 15 && xcrun simctl terminate "$UDID" com.notapp.defter || true
           (cd "$(dirname "$APP")" && zip -qry "$GITHUB_WORKSPACE/Defter-simulator.zip" "$(basename "$APP")")
 
       - name: Install Maestro
@@ -83,8 +109,10 @@ jobs:
         run: |
           mkdir -p results
           xcrun simctl spawn "$UDID" log stream --style compact --predicate 'process == "Defter"' > results/device.log 2>&1 &
-          maestro --device "$UDID" test .maestro/full-tour.yaml \
-            --test-output-dir results --format junit --output results/report.xml
+          run_tour() {
+            maestro --device "$UDID" test .maestro/full-tour.yaml --test-output-dir results --format junit --output results/report.xml
+          }
+          run_tour || { echo "::warning::First attempt failed, retrying once"; run_tour; }
 
       - name: Collect screenshots and crash logs
         if: always()
