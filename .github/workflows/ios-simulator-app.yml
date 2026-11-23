@@ -1,0 +1,54 @@
+# Builds the app for the iOS Simulator (no tests) and uploads Defter-simulator.zip.
+# Upload that zip to a browser-based simulator service (Appetize, LambdaTest…)
+# to try the app on a virtual iPad from Windows.
+name: iOS simulator app
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Generate native iOS project
+        run: npx expo prebuild --platform ios --clean --no-install
+
+      - name: Install CocoaPods
+        working-directory: ios
+        run: pod install
+
+      - name: Build for simulator (Release, JS bundled)
+        run: |
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          set -o pipefail
+          xcodebuild \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build | tail -n 40
+
+      - name: Zip .app
+        run: |
+          APP=$(ls -d build/Build/Products/Release-iphonesimulator/*.app | head -1)
+          (cd "$(dirname "$APP")" && zip -qry "$GITHUB_WORKSPACE/Defter-simulator.zip" "$(basename "$APP")")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Defter-simulator-app
+          path: Defter-simulator.zip
+          retention-days: 14
