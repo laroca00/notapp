@@ -1,8 +1,26 @@
 /** @jest-environment node */
-import { exportSnapshot, importSnapshot, parseSnapshot } from './backup';
+import { exportSnapshot, importSnapshot, parseSnapshot, snapshotFiles } from './backup';
 import { getSetting, setSetting } from './settings';
 import { mergeNotebooks, movePage } from './merge';
-import { addBlock, appendPage, createNotebook, deleteNotebook, listNotebooks, listPages, savePageDrawing, updateBlock } from './notebooks';
+import {
+  addBlock,
+  addCustomSticker,
+  appendPage,
+  createNotebook,
+  deleteCustomSticker,
+  deleteNotebook,
+  deletePage,
+  getNotebook,
+  listBlocks,
+  listCustomStickers,
+  listNotebooks,
+  listPages,
+  savePageDrawing,
+  setPagePaper,
+  updateBlock,
+  updateNotebook,
+} from './notebooks';
+import { migrate } from './schema';
 import { search } from './search';
 import { createTestDb } from './test-db';
 import type { Db } from './types';
@@ -99,6 +117,57 @@ describe('merge', () => {
   });
 });
 
+describe('schema v3', () => {
+  it('upgrades an existing v2 database without losing pages or blocks', async () => {
+    const old = await createTestDb(2);
+    await old.runAsync("INSERT INTO notebooks (id, title, cover_text, cover_color, created_at, updated_at) VALUES ('n', 'Eski', '', '#333', 1, 1)", []);
+    await old.runAsync("INSERT INTO pages (id, notebook_id, order_index, updated_at) VALUES ('p', 'n', 0, 1)", []);
+    await old.runAsync("INSERT INTO blocks (id, page_id, type, x, y, w, h, content) VALUES ('b', 'p', 'text', 1, 2, 3, 4, 'yazı')", []);
+
+    await migrate(old);
+
+    const [b] = await listBlocks(old, 'p');
+    expect(b).toMatchObject({ id: 'b', type: 'text', content: 'yazı', rotation: 0, style: null });
+    const nb = await getNotebook(old, 'n');
+    expect(nb).toMatchObject({ title: 'Eski', paper: null, cover_pattern: null });
+    const sticker = await addBlock(old, { pageId: 'p', type: 'sticker', x: 0, y: 0, w: 60, h: 60, content: 'love:heart' });
+    expect(sticker.type).toBe('sticker');
+    // Deleting the page still cascades to the rebuilt blocks table.
+    await deletePage(old, 'p');
+    expect(await listBlocks(old, 'p')).toEqual([]);
+  });
+
+  it('updates block rotation and style, and notebook fields only when given', async () => {
+    const nb = await createNotebook(db, { ...cover('A'), icon: 'star.fill', tags: ['Okul'] });
+    const [page] = await listPages(db, nb);
+    const block = await addBlock(db, { pageId: page.id, type: 'image', x: 0, y: 0, w: 1, h: 1, content: 'a.jpg' });
+    await updateBlock(db, block.id, { rotation: 15, style: '{"frame":"polaroid"}' });
+    expect((await listBlocks(db, page.id))[0]).toMatchObject({ rotation: 15, style: '{"frame":"polaroid"}' });
+
+    await updateNotebook(db, nb, cover('B'));
+    expect(await getNotebook(db, nb)).toMatchObject({ title: 'B', icon: 'star.fill', tags: '["Okul"]' });
+    await updateNotebook(db, nb, { ...cover('B'), icon: null, tags: [] });
+    expect(await getNotebook(db, nb)).toMatchObject({ icon: null, tags: null });
+  });
+
+  it('keeps a custom sticker file while a page still uses it', async () => {
+    const nb = await createNotebook(db, cover('A'));
+    const [page] = await listPages(db, nb);
+    const used = await addCustomSticker(db, 'used.png');
+    const unused = await addCustomSticker(db, 'unused.png');
+    await addBlock(db, { pageId: page.id, type: 'sticker', x: 0, y: 0, w: 1, h: 1, content: 'custom:used.png' });
+
+    expect(await deleteCustomSticker(db, used.id)).toBeNull();
+    expect(await deleteCustomSticker(db, unused.id)).toBe('unused.png');
+    expect(await listCustomStickers(db)).toEqual([]);
+  });
+
+  it('returns the cover photo with the files of a deleted notebook', async () => {
+    const nb = await createNotebook(db, { ...cover('A'), coverImage: 'kapak.jpg' });
+    expect(await deleteNotebook(db, nb)).toEqual(['kapak.jpg']);
+  });
+});
+
 describe('backup', () => {
   it('round-trips notebooks, pages, blocks and settings, with search rebuilt', async () => {
     const nb = await createNotebook(db, cover('Fizik', 'kuvvet'));
@@ -113,6 +182,56 @@ describe('backup', () => {
     expect((await listNotebooks(fresh)).map((n) => n.title)).toEqual(['Fizik']);
     expect(await search(fresh, 'newton')).toHaveLength(1);
     expect(await getSetting(fresh, 'pens', [])).toEqual([{ color: '#000' }]);
+  });
+
+  it('round-trips personalization: stickers, tape, rotation, cover, paper, custom stickers', async () => {
+    const nb = await createNotebook(db, {
+      ...cover('Günlük'),
+      coverPattern: 'floral',
+      coverImage: 'cover.jpg',
+      coverStickers: [{ sticker: 'custom:cat.png', x: 0.5, y: 0.5, size: 0.3, rotation: 10 }],
+      icon: 'heart.fill',
+      tags: ['Günlük'],
+      paper: 'dot',
+    });
+    const [page] = await listPages(db, nb);
+    await setPagePaper(db, page.id, 'grid', '#fde2e4');
+    await addBlock(db, { pageId: page.id, type: 'sticker', x: 1, y: 2, w: 80, h: 80, content: 'love:heart', rotation: -12 });
+    await addBlock(db, { pageId: page.id, type: 'tape', x: 0, y: 0, w: 200, h: 30, content: 'dots', style: '{"color":"#ffc"}' });
+    await addBlock(db, { pageId: page.id, type: 'sticker', x: 0, y: 0, w: 80, h: 80, content: 'custom:me.png' });
+    await addBlock(db, { pageId: page.id, type: 'image', x: 0, y: 0, w: 80, h: 80, content: 'photo.jpg' });
+    await addCustomSticker(db, 'me.png');
+
+    const base = await exportSnapshot(db);
+    expect(snapshotFiles(base).sort()).toEqual(['cat.png', 'cover.jpg', 'me.png', 'photo.jpg']);
+
+    const fresh = await createTestDb();
+    await importSnapshot(fresh, parseSnapshot(JSON.stringify({ ...base, images: {} })));
+    const [restored] = await listNotebooks(fresh);
+    expect(restored).toMatchObject({ cover_pattern: 'floral', icon: 'heart.fill', paper: 'dot', tags: '["Günlük"]' });
+    const [restoredPage] = await listPages(fresh, nb);
+    expect(restoredPage).toMatchObject({ paper: 'grid', paper_color: '#fde2e4' });
+    const blocks = await listBlocks(fresh, page.id);
+    expect(blocks.find((b) => b.type === 'sticker' && b.content === 'love:heart')?.rotation).toBe(-12);
+    expect(blocks.find((b) => b.type === 'tape')?.style).toBe('{"color":"#ffc"}');
+    expect((await listCustomStickers(fresh)).map((s) => s.file)).toEqual(['me.png']);
+  });
+
+  it('restores a version 1 backup that has no personalization fields', async () => {
+    const v1 = {
+      format: 'defter-backup',
+      version: 1,
+      createdAt: 0,
+      notebooks: [{ id: 'n1', title: 'Eski', cover_text: '', cover_color: '#333', created_at: 1, updated_at: 1 }],
+      pages: [{ id: 'p1', notebook_id: 'n1', order_index: 0, drawing: null, ocr_text: '', updated_at: 1 }],
+      blocks: [{ id: 'b1', page_id: 'p1', type: 'text', x: 0, y: 0, w: 1, h: 1, content: 'merhaba', ocr_text: '' }],
+      settings: [],
+      images: {},
+    };
+    await importSnapshot(db, parseSnapshot(JSON.stringify(v1)));
+    const [b] = await listBlocks(db, 'p1');
+    expect(b).toMatchObject({ content: 'merhaba', rotation: 0, style: null });
+    expect(await search(db, 'merhaba')).toHaveLength(1);
   });
 
   it('rejects files that are not backups', async () => {

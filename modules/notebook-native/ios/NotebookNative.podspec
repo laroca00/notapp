@@ -12,7 +12,7 @@ Pod::Spec.new do |s|
   s.static_framework = true
 
   s.dependency 'ExpoModulesCore'
-  s.frameworks = 'PencilKit', 'Vision'
+  s.frameworks = 'PencilKit', 'Vision', 'CoreImage'
   s.weak_frameworks = 'FoundationModels'
 
   s.source_files = "**/*.{h,m,swift}"

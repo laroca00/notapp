@@ -14,6 +14,14 @@ public class NotebookNativeModule: Module {
       try TextRecognizer.recognize(imageUri: uri)
     }
 
+    AsyncFunction("liftSubject") { (imageUri: String, outputUri: String) -> [String: Double] in
+      try StickerMaker.liftSubject(imageUri: imageUri, outputUri: outputUri)
+    }
+
+    AsyncFunction("drawingToSticker") { (drawing: String, outputUri: String) -> [String: Double] in
+      try StickerMaker.drawingToSticker(drawingBase64: drawing, outputUri: outputUri)
+    }
+
     Function("assistantAvailability") { () -> [String: Any] in
       Assistant.availability()
     }

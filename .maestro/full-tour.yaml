@@ -55,7 +55,7 @@ appId: com.notapp.defter
 - takeScreenshot: 06-kirmizi-cizim
 
 # 4) Typed text block
-- tapOn: "Klavyeyle yaz"
+- tapOn: "Yaz ve düzenle"
 - tapOn:
     point: 50%, 70%
 - inputText: "Kloroplastlarda ışık enerjisi kimyasal enerjiye donusur"
@@ -91,7 +91,7 @@ appId: com.notapp.defter
 - extendedWaitUntil:
     visible: "Geri al"
     timeout: 15000
-- tapOn: "Klavyeyle yaz"
+- tapOn: "Yaz ve düzenle"
 - tapOn:
     point: 50%, 40%
 - inputText: "Mol kutlesi ve Avogadro sayisi"

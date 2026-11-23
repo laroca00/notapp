@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { migrate } from './schema';
 import type { Db, Param } from './types';
 
-export async function createTestDb(): Promise<Db> {
+export async function createTestDb(schemaVersion?: number): Promise<Db> {
   const raw = new DatabaseSync(':memory:');
   const db: Db = {
     async execAsync(sql) {
@@ -30,6 +30,6 @@ export async function createTestDb(): Promise<Db> {
       }
     },
   };
-  await migrate(db);
+  await migrate(db, schemaVersion);
   return db;
 }

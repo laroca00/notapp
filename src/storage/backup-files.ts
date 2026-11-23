@@ -2,7 +2,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
-import { exportSnapshot, importSnapshot, parseSnapshot, type Snapshot } from '@/db/backup';
+import { exportSnapshot, importSnapshot, parseSnapshot, snapshotFiles, type Snapshot } from '@/db/backup';
 import type { Db } from '@/db/types';
 import { readImageBase64, writeImageBase64 } from './images';
 
@@ -10,10 +10,9 @@ import { readImageBase64, writeImageBase64 } from './images';
 export async function shareBackup(db: Db): Promise<void> {
   const base = await exportSnapshot(db);
   const images: Record<string, string> = {};
-  for (const block of base.blocks) {
-    if (block.type !== 'image' || images[block.content]) continue;
-    const data = await readImageBase64(block.content);
-    if (data) images[block.content] = data;
+  for (const name of snapshotFiles(base)) {
+    const data = await readImageBase64(name);
+    if (data) images[name] = data;
   }
   const snapshot: Snapshot = { ...base, images };
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');

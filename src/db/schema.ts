@@ -37,13 +37,47 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
   `,
+  // v3: personalization — stickers, washi tape, block rotation/style, cover
+  // patterns/photos/icons/tags, paper types. The blocks table is rebuilt because
+  // its CHECK constraint only allowed 'text' and 'image'.
+  `
+  ALTER TABLE notebooks ADD COLUMN cover_pattern TEXT;
+  ALTER TABLE notebooks ADD COLUMN cover_image TEXT;
+  ALTER TABLE notebooks ADD COLUMN cover_stickers TEXT;
+  ALTER TABLE notebooks ADD COLUMN icon TEXT;
+  ALTER TABLE notebooks ADD COLUMN tags TEXT;
+  ALTER TABLE notebooks ADD COLUMN paper TEXT;
+  ALTER TABLE pages ADD COLUMN paper TEXT;
+  ALTER TABLE pages ADD COLUMN paper_color TEXT;
+  CREATE TABLE blocks_v3 (
+    id TEXT PRIMARY KEY NOT NULL,
+    page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    type TEXT NOT NULL CHECK (type IN ('text', 'image', 'sticker', 'tape')),
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    ocr_text TEXT NOT NULL DEFAULT '',
+    rotation REAL NOT NULL DEFAULT 0,
+    style TEXT
+  );
+  INSERT INTO blocks_v3 (id, page_id, type, x, y, w, h, content, ocr_text)
+    SELECT id, page_id, type, x, y, w, h, content, ocr_text FROM blocks;
+  DROP TABLE blocks;
+  ALTER TABLE blocks_v3 RENAME TO blocks;
+  CREATE INDEX blocks_page ON blocks(page_id);
+  CREATE TABLE custom_stickers (
+    id TEXT PRIMARY KEY NOT NULL,
+    file TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  `,
 ];
 
-export async function migrate(db: Db): Promise<void> {
+/** Brings the schema up to `upTo` (default: latest). Tests pass a lower value to simulate old installs. */
+export async function migrate(db: Db, upTo = MIGRATIONS.length): Promise<void> {
   await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version', []);
   let version = row?.user_version ?? 0;
-  while (version < MIGRATIONS.length) {
+  while (version < upTo) {
     const sql = MIGRATIONS[version];
     await db.withTransactionAsync(async () => {
       await db.execAsync(sql);

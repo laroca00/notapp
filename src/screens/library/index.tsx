@@ -2,13 +2,12 @@ import { router, Stack, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
-import { ActionSheetIOS, Alert, FlatList, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { Alert, FlatList, Pressable, Text, useWindowDimensions, View } from 'react-native';
 
 import { NotebookCover } from '@/components/notebook-cover';
 import { deleteNotebook, listNotebooks } from '@/db/notebooks';
 import { search, type SearchHit } from '@/db/search';
 import type { NotebookSummary } from '@/db/types';
-import { pickAndRestoreBackup, shareBackup } from '@/storage/backup-files';
 import { deleteImages } from '@/storage/images';
 import { colors } from '@/theme';
 import { SearchResults } from './search-results';
@@ -78,35 +77,6 @@ export function Library() {
     ]);
   };
 
-  const openMenu = () => {
-    ActionSheetIOS.showActionSheetWithOptions(
-      { options: ['Yedekle', 'Yedekten geri yükle', 'Vazgeç'], cancelButtonIndex: 2, destructiveButtonIndex: 1 },
-      async (i) => {
-        try {
-          if (i === 0) await shareBackup(db);
-          if (i === 1) {
-            Alert.alert('Yedekten geri yüklensin mi?', 'Şu anki tüm defterlerin yerini yedekteki defterler alır.', [
-              { text: 'Vazgeç', style: 'cancel' },
-              {
-                text: 'Geri yükle',
-                style: 'destructive',
-                onPress: async () => {
-                  try {
-                    if (await pickAndRestoreBackup(db)) load();
-                  } catch (e) {
-                    Alert.alert('Geri yüklenemedi', (e as Error).message);
-                  }
-                },
-              },
-            ]);
-          }
-        } catch (e) {
-          Alert.alert('Yedek alınamadı', (e as Error).message);
-        }
-      },
-    );
-  };
-
   const gap = 28;
   const padding = 32;
   const columns = Math.max(2, Math.floor((width - padding * 2 + gap) / (180 + gap)));
@@ -123,7 +93,7 @@ export function Library() {
             hideWhenScrolling: false,
           },
           headerLeft: () =>
-            selecting ? null : <HeaderButton icon="ellipsis.circle" label="Yedekleme" onPress={openMenu} />,
+            selecting ? null : <HeaderButton icon="gearshape" label="Ayarlar" onPress={() => router.push('/settings')} />,
           headerRight: () =>
             selecting ? (
               <Pressable onPress={exitSelect} hitSlop={10}>

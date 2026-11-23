@@ -31,6 +31,8 @@ export type AssistantAvailability = {
 type NativeModuleShape = {
   recognizeDrawingText(drawing: string): Promise<string>;
   recognizeImageText(uri: string): Promise<string>;
+  liftSubject(imageUri: string, outputUri: string): Promise<{ width: number; height: number }>;
+  drawingToSticker(drawing: string, outputUri: string): Promise<{ width: number; height: number }>;
   assistantAvailability(): AssistantAvailability;
   resetAssistant(conversationId: string): void;
   askAssistant(conversationId: string, requestId: string, prompt: string): Promise<string>;
@@ -55,6 +57,18 @@ export async function recognizeDrawingText(drawing: string): Promise<string> {
 
 export async function recognizeImageText(uri: string): Promise<string> {
   return Native ? Native.recognizeImageText(uri) : '';
+}
+
+/** Cuts the subject out of a photo and writes a transparent PNG sticker to `outputUri`. */
+export async function liftSubject(imageUri: string, outputUri: string): Promise<{ width: number; height: number }> {
+  if (!Native) throw new Error('Bu özellik yalnızca iPad uygulamasında çalışır.');
+  return Native.liftSubject(imageUri, outputUri);
+}
+
+/** Renders a PencilKit drawing as a transparent PNG sticker at `outputUri`. */
+export async function drawingToSticker(drawing: string, outputUri: string): Promise<{ width: number; height: number }> {
+  if (!Native) throw new Error('Bu özellik yalnızca iPad uygulamasında çalışır.');
+  return Native.drawingToSticker(drawing, outputUri);
 }
 
 export function assistantAvailability(): AssistantAvailability {

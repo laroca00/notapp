@@ -16,6 +16,7 @@ type Props = {
   onUndo: () => void;
   onRedo: () => void;
   onAddImage: () => void;
+  onStickers: () => void;
 };
 
 function IconButton({
@@ -141,8 +142,10 @@ export function PenToolbar(props: Props) {
       <IconButton icon="eraser" label="Silgi" active={drawing && active.type === 'eraser'} onPress={() => pick({ type: 'eraser' })} />
       <IconButton icon="lasso" label="Seç ve taşı" active={drawing && active.type === 'lasso'} onPress={() => pick({ type: 'lasso' })} />
       <Divider />
-      <IconButton icon="character.cursor.ibeam" label="Klavyeyle yaz" active={mode === 'type'} onPress={() => props.onMode(mode === 'type' ? 'draw' : 'type')} />
+      {/* Type mode is also where stickers, tape and photos are moved around. */}
+      <IconButton icon="character.cursor.ibeam" label="Yaz ve düzenle" active={mode === 'type'} onPress={() => props.onMode(mode === 'type' ? 'draw' : 'type')} />
       <IconButton icon="photo" label="Fotoğraf ekle" onPress={props.onAddImage} />
+      <IconButton icon="heart.text.square" label="Sticker ekle" onPress={props.onStickers} />
     </View>
   );
 }

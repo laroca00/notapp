@@ -46,3 +46,8 @@ export async function readImageBase64(name: string): Promise<string | null> {
 export async function writeImageBase64(name: string, base64: string): Promise<void> {
   await imageFile(name).write(base64, { encoding: 'base64' });
 }
+
+/** A fresh, unused file name in the images directory. */
+export function newImageName(ext = '.png'): string {
+  return `${newId()}${ext}`;
+}

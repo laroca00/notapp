@@ -5,6 +5,7 @@ import { useColorScheme } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { migrate } from '@/db/schema';
+import { PreferencesProvider } from '@/hooks/use-preferences';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -19,12 +20,21 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ThemeProvider value={scheme === 'dark' ? DarkTheme : DefaultTheme}>
         <SQLiteProvider databaseName="defter.db" onInit={initDatabase}>
-          <Stack>
-            <Stack.Screen name="index" options={{ title: 'Defterler', headerLargeTitle: true }} />
-            <Stack.Screen name="notebook/[id]" options={{ title: '' }} />
-            <Stack.Screen name="cover" options={{ presentation: 'formSheet', title: 'Kapak' }} />
-            <Stack.Screen name="merge" options={{ presentation: 'formSheet', title: 'Defterleri birleştir' }} />
-          </Stack>
+          <PreferencesProvider>
+            <Stack>
+              <Stack.Screen name="index" options={{ title: 'Defterler', headerLargeTitle: true }} />
+              <Stack.Screen name="notebook/[id]" options={{ title: '' }} />
+              <Stack.Screen name="cover" options={{ presentation: 'formSheet', title: 'Kapak' }} />
+              <Stack.Screen
+                name="merge"
+                options={{
+                  presentation: 'formSheet',
+                  title: 'Defterleri birleştir',
+                }}
+              />
+              <Stack.Screen name="settings" options={{ presentation: 'formSheet', title: 'Ayarlar' }} />
+            </Stack>
+          </PreferencesProvider>
         </SQLiteProvider>
       </ThemeProvider>
     </GestureHandlerRootView>

@@ -12,6 +12,8 @@ import { addBlock, appendPage, deletePage, getNotebook, listBlocks, listNotebook
 import type { Notebook, Page } from '@/db/types';
 import { usePens } from '@/hooks/use-pens';
 import { deleteImages, importImage, imageUri } from '@/storage/images';
+import { resolveSticker } from '@/stickers/catalog';
+import { StickerSheet, type StickerPick } from '@/stickers/sticker-sheet';
 import { colors, PAGE_HEIGHT, PAGE_WIDTH } from '@/theme';
 import { AiPanel } from './ai-panel';
 import { PageView, type Mode } from './page-view';
@@ -33,6 +35,11 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
   const [aiOpen, setAiOpen] = useState(false);
   const [editingPen, setEditingPen] = useState<number | null>(null);
   const [blocksVersion, setBlocksVersion] = useState(0);
+  const [stickersOpen, setStickersOpen] = useState(false);
+  // A block added from the toolbar (sticker, tape, photo) that its page should select.
+  const [focus, setFocus] = useState<{ pageId: string; blockId: string } | null>(null);
+  const scrollY = useRef(0);
+  const viewportH = useRef(0);
   const { pens, active, select, swapToPrevious, updatePen, canvasTool } = usePens();
 
   const drawings = useRef(new Map<string, string>());
@@ -120,7 +127,8 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
     const page = currentPage.current;
     if (!page || !pages) return null;
     const fresh = await db.getFirstAsync<{ ocr_text: string }>('SELECT ocr_text FROM pages WHERE id = ?', [page.id]);
-    const blocks = await listBlocks(db, page.id);
+    // Reading order for the assistant: top to bottom, left to right.
+    const blocks = (await listBlocks(db, page.id)).sort((a, b) => a.y - b.y || a.x - b.x);
     const text = [...blocks.map((b) => (b.type === 'text' ? b.content : b.ocr_text)), fresh?.ocr_text ?? '']
       .map((t) => t.trim())
       .filter(Boolean)
@@ -128,6 +136,56 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
     const number = pages.findIndex((p) => p.id === page.id) + 1;
     return { number, text };
   }, [db, pages]);
+
+  /** Center of the part of `page` that is on screen, in page coordinates. */
+  const visibleCenter = (page: Page): { x: number; y: number } => {
+    const index = pages?.findIndex((p) => p.id === page.id) ?? 0;
+    const pageTop = TOOLBAR_SPACE + Math.max(0, index) * rowHeight;
+    const centerInContent = scrollY.current + (headerHeight + viewportH.current) / 2;
+    return { x: PAGE_WIDTH / 2, y: (centerInContent - pageTop) / scale };
+  };
+
+  /** Adds a block near the middle of the visible part of the current page and selects it. */
+  const placeBlock = async (input: {
+    type: 'sticker' | 'tape' | 'image';
+    content: string;
+    w: number;
+    h: number;
+    rotation?: number;
+    ocrText?: string;
+  }) => {
+    const page = currentPage.current;
+    if (!page) return null;
+    const c = visibleCenter(page);
+    // A little scatter so several stickers in a row don't stack exactly.
+    const jitter = () => (Math.random() - 0.5) * 60;
+    const x = Math.min(Math.max(10, c.x - input.w / 2 + jitter()), PAGE_WIDTH - input.w - 10);
+    const y = Math.min(Math.max(60, c.y - input.h / 2 + jitter()), PAGE_HEIGHT - input.h - 40);
+    const block = await addBlock(db, { pageId: page.id, ...input, x, y });
+    setBlocksVersion((v) => v + 1);
+    setFocus({ pageId: page.id, blockId: block.id });
+    setMode('type');
+    return block;
+  };
+
+  const addSticker = async (pick: StickerPick) => {
+    setStickersOpen(false);
+    if (pick.type === 'tape') {
+      await placeBlock({ type: 'tape', content: pick.id, w: 240, h: 40, rotation: Math.round((Math.random() - 0.5) * 16) });
+    } else {
+      const w = pick.aspect < 0.6 ? 200 : 130;
+      const def = resolveSticker(pick.id);
+      await placeBlock({
+        type: 'sticker',
+        content: pick.id,
+        w,
+        h: Math.round(w * pick.aspect),
+        rotation: Math.round((Math.random() - 0.5) * 14),
+        // Label stickers ("Sınav", "Önemli!") make the page findable by that word.
+        ocrText: def?.kind === 'label' ? def.text : undefined,
+      });
+    }
+  };
 
   const addImage = () => {
     ActionSheetIOS.showActionSheetWithOptions(
@@ -151,19 +209,14 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
           const asset = result.assets?.[0];
           if (result.canceled || !asset) return;
           const name = await importImage(asset.uri);
-          const w = 420;
-          const h = asset.width && asset.height ? Math.round((w * asset.height) / asset.width) : 300;
-          const block = await addBlock(db, {
-            pageId: page.id,
-            type: 'image',
-            x: (PAGE_WIDTH - w) / 2,
-            y: 120,
-            w,
-            h: Math.min(h, PAGE_HEIGHT - 160),
-            content: name,
-          });
-          setBlocksVersion((v) => v + 1);
-          setMode('type');
+          let w = 420;
+          let h = asset.width && asset.height ? Math.round((w * asset.height) / asset.width) : 300;
+          if (h > PAGE_HEIGHT * 0.6) {
+            w = Math.round((w * PAGE_HEIGHT * 0.6) / h);
+            h = Math.round(PAGE_HEIGHT * 0.6);
+          }
+          const block = await placeBlock({ type: 'image', content: name, w, h });
+          if (!block) return;
           // Text inside the photo becomes searchable too.
           recognizeImageText(imageUri(name))
             .then((text) => (text ? updateBlock(db, block.id, { ocr_text: text }) : undefined))
@@ -246,8 +299,15 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
             ref={list}
             data={pages}
             keyExtractor={(p) => p.id}
-            extraData={`${scale}-${mode}-${blocksVersion}-${canvasTool.kind}-${canvasTool.color}-${canvasTool.width}`}
+            extraData={`${scale}-${mode}-${blocksVersion}-${canvasTool.kind}-${canvasTool.color}-${canvasTool.width}-${focus?.blockId}`}
             contentInsetAdjustmentBehavior="automatic"
+            onScroll={(e) => {
+              scrollY.current = e.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={64}
+            onLayout={(e) => {
+              viewportH.current = e.nativeEvent.layout.height;
+            }}
             contentContainerStyle={{ paddingTop: TOOLBAR_SPACE, paddingBottom: 80 }}
             getItemLayout={(_, index) => ({ length: rowHeight, offset: rowHeight * index, index })}
             initialScrollIndex={initialIndex}
@@ -274,6 +334,7 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
                   onPencilAction={onPencilAction}
                   onPageMenu={pageMenu}
                   registerCanvas={registerCanvas}
+                  focusBlockId={focus?.pageId === item.id ? focus.blockId : null}
                 />
               </View>
             )}
@@ -317,12 +378,15 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
               onUndo={() => withCurrentCanvas((c) => c.undo())}
               onRedo={() => withCurrentCanvas((c) => c.redo())}
               onAddImage={addImage}
+              onStickers={() => setStickersOpen(true)}
             />
           </ScrollView>
         </View>
       </View>
 
       {aiOpen ? <AiPanel topInset={headerHeight} notebookId={id} getPageContext={getPageContext} onClose={() => setAiOpen(false)} /> : null}
+
+      <StickerSheet visible={stickersOpen} onPick={addSticker} onClose={() => setStickersOpen(false)} />
 
       <PenEditor
         pen={editingPen === null ? null : pens[editingPen]}

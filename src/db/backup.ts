@@ -1,8 +1,8 @@
 import { indexNotebook, indexPage } from './search';
-import type { Block, Db, Notebook, Page } from './types';
+import type { Block, CustomSticker, Db, Notebook, Page } from './types';
 
 export const BACKUP_FORMAT = 'defter-backup';
-export const BACKUP_VERSION = 1;
+export const BACKUP_VERSION = 2;
 
 export type Snapshot = {
   format: typeof BACKUP_FORMAT;
@@ -11,10 +11,13 @@ export type Snapshot = {
   notebooks: Notebook[];
   pages: Page[];
   blocks: Block[];
+  customStickers: CustomSticker[];
   settings: { key: string; value: string }[];
   /** image file name → base64 contents */
   images: Record<string, string>;
 };
+
+export const CUSTOM_STICKER_PREFIX = 'custom:';
 
 export async function exportSnapshot(db: Db): Promise<Omit<Snapshot, 'images'>> {
   return {
@@ -24,8 +27,27 @@ export async function exportSnapshot(db: Db): Promise<Omit<Snapshot, 'images'>> 
     notebooks: await db.getAllAsync<Notebook>('SELECT * FROM notebooks', []),
     pages: await db.getAllAsync<Page>('SELECT * FROM pages', []),
     blocks: await db.getAllAsync<Block>('SELECT * FROM blocks', []),
+    customStickers: await db.getAllAsync<CustomSticker>('SELECT * FROM custom_stickers', []),
     settings: await db.getAllAsync<{ key: string; value: string }>('SELECT * FROM settings', []),
   };
+}
+
+/** Every image file the snapshot refers to: photos, cover photos, custom stickers. */
+export function snapshotFiles(snap: Omit<Snapshot, 'images'>): string[] {
+  const files = new Set<string>();
+  for (const b of snap.blocks) {
+    if (b.type === 'image') files.add(b.content);
+    if (b.type === 'sticker' && b.content.startsWith(CUSTOM_STICKER_PREFIX)) files.add(b.content.slice(CUSTOM_STICKER_PREFIX.length));
+  }
+  for (const n of snap.notebooks) {
+    if (n.cover_image) files.add(n.cover_image);
+    for (const s of n.cover_stickers ? (JSON.parse(n.cover_stickers) as { sticker: string }[]) : []) {
+      if (s.sticker.startsWith(CUSTOM_STICKER_PREFIX)) files.add(s.sticker.slice(CUSTOM_STICKER_PREFIX.length));
+    }
+  }
+  for (const s of snap.customStickers) files.add(s.file);
+  files.delete('');
+  return [...files];
 }
 
 export function parseSnapshot(json: string): Snapshot {
@@ -48,32 +70,55 @@ export function parseSnapshot(json: string): Snapshot {
     notebooks: data.notebooks,
     pages: data.pages,
     blocks: data.blocks ?? [],
+    customStickers: data.customStickers ?? [],
     settings: data.settings ?? [],
     images: data.images ?? {},
   };
 }
 
-/** Replaces everything in the database with the snapshot and rebuilds the search index. */
+/**
+ * Replaces everything in the database with the snapshot and rebuilds the search
+ * index. Version 1 backups lack the personalization columns; they get defaults.
+ */
 export async function importSnapshot(db: Db, snap: Snapshot): Promise<void> {
   await db.withTransactionAsync(async () => {
-    await db.execAsync('DELETE FROM search_fts; DELETE FROM blocks; DELETE FROM pages; DELETE FROM notebooks; DELETE FROM settings;');
+    await db.execAsync(
+      'DELETE FROM search_fts; DELETE FROM blocks; DELETE FROM pages; DELETE FROM notebooks; DELETE FROM custom_stickers; DELETE FROM settings;',
+    );
     for (const n of snap.notebooks) {
       await db.runAsync(
-        'INSERT INTO notebooks (id, title, cover_text, cover_color, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-        [n.id, n.title, n.cover_text, n.cover_color, n.created_at, n.updated_at],
+        `INSERT INTO notebooks (id, title, cover_text, cover_color, cover_pattern, cover_image, cover_stickers, icon, tags, paper, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          n.id,
+          n.title,
+          n.cover_text,
+          n.cover_color,
+          n.cover_pattern ?? null,
+          n.cover_image ?? null,
+          n.cover_stickers ?? null,
+          n.icon ?? null,
+          n.tags ?? null,
+          n.paper ?? null,
+          n.created_at,
+          n.updated_at,
+        ],
       );
     }
     for (const p of snap.pages) {
       await db.runAsync(
-        'INSERT INTO pages (id, notebook_id, order_index, drawing, ocr_text, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-        [p.id, p.notebook_id, p.order_index, p.drawing, p.ocr_text, p.updated_at],
+        'INSERT INTO pages (id, notebook_id, order_index, drawing, ocr_text, paper, paper_color, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [p.id, p.notebook_id, p.order_index, p.drawing, p.ocr_text, p.paper ?? null, p.paper_color ?? null, p.updated_at],
       );
     }
     for (const b of snap.blocks) {
       await db.runAsync(
-        'INSERT INTO blocks (id, page_id, type, x, y, w, h, content, ocr_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [b.id, b.page_id, b.type, b.x, b.y, b.w, b.h, b.content, b.ocr_text],
+        'INSERT INTO blocks (id, page_id, type, x, y, w, h, content, ocr_text, rotation, style) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [b.id, b.page_id, b.type, b.x, b.y, b.w, b.h, b.content, b.ocr_text, b.rotation ?? 0, b.style ?? null],
       );
+    }
+    for (const s of snap.customStickers) {
+      await db.runAsync('INSERT INTO custom_stickers (id, file, created_at) VALUES (?, ?, ?)', [s.id, s.file, s.created_at]);
     }
     for (const s of snap.settings) {
       await db.runAsync('INSERT INTO settings (key, value) VALUES (?, ?)', [s.key, s.value]);

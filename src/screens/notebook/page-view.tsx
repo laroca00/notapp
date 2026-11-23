@@ -15,7 +15,9 @@ import { addBlock, deleteBlock, listBlocks, savePageDrawing, updateBlock } from 
 import type { Block, Page } from '@/db/types';
 import { deleteImages, imageUri } from '@/storage/images';
 import { colors, PAGE_HEIGHT, PAGE_WIDTH, paper } from '@/theme';
-import { BlockFrame } from './block-frame';
+import { StickerView } from '@/stickers/sticker-view';
+import { TapeView } from '@/stickers/tape-view';
+import { BlockFrame, type Frame } from './block-frame';
 
 export type Mode = 'draw' | 'type';
 
@@ -33,6 +35,8 @@ type Props = {
   onPencilAction: (e: PencilActionEvent) => void;
   onPageMenu: (page: Page) => void;
   registerCanvas: (pageId: string, handle: PencilCanvasHandle | null) => void;
+  /** A block just added from outside (sticker, photo) that should start selected. */
+  focusBlockId?: string | null;
 };
 
 const LINE_GAP = 34;
@@ -56,6 +60,12 @@ export const PageView = memo(function PageView(props: Props) {
   const db = useSQLiteContext();
   const [blocks, setBlocks] = useState<Block[]>([]);
   const [selectedId, setSelected] = useState<string | null>(null);
+  // Adopt a block focused from outside once (adjusting state during render, no effect needed).
+  const [adoptedFocus, setAdoptedFocus] = useState<string | null | undefined>(null);
+  if (props.focusBlockId && props.focusBlockId !== adoptedFocus) {
+    setAdoptedFocus(props.focusBlockId);
+    setSelected(props.focusBlockId);
+  }
   // Switching back to the pen drops any block selection.
   const selected = mode === 'type' ? selectedId : null;
   const latest = useRef<{ drawing: string; ocr: string }>({ drawing: drawing ?? page.drawing ?? '', ocr: page.ocr_text });
@@ -118,7 +128,7 @@ export const PageView = memo(function PageView(props: Props) {
     setSelected(null);
   };
 
-  const changeFrame = (block: Block, frame: { x: number; y: number; w: number; h: number }) => {
+  const changeFrame = (block: Block, frame: Frame) => {
     setBlocks((list) => list.map((b) => (b.id === block.id ? { ...b, ...frame } : b)));
     updateBlock(db, block.id, frame);
   };
@@ -153,21 +163,14 @@ export const PageView = memo(function PageView(props: Props) {
               block={block}
               scale={scale}
               selected={selected === block.id}
-              keepAspect={block.type === 'image'}
+              keepAspect={block.type === 'image' || block.type === 'sticker'}
+              free={block.type !== 'text'}
+              scaleContent={block.type === 'sticker' || block.type === 'tape'}
               onSelect={() => setSelected(block.id)}
               onChangeFrame={(f) => changeFrame(block, f)}
               onDelete={() => removeBlock(block)}
             >
-              {block.type === 'image' ? (
-                <Image
-                  source={{ uri: imageUri(block.content) }}
-                  style={{ width: '100%', height: '100%', borderRadius: 4 }}
-                  contentFit="cover"
-                  accessibilityLabel={block.ocr_text ? `Fotoğraf: ${block.ocr_text.slice(0, 80)}` : 'Fotoğraf'}
-                />
-              ) : (
-                <TextBlock block={block} editing={selected === block.id} />
-              )}
+              <BlockContent block={block} editing={selected === block.id} />
             </BlockFrame>
           ))}
         </View>
@@ -194,6 +197,26 @@ export const PageView = memo(function PageView(props: Props) {
     </View>
   );
 });
+
+function BlockContent({ block, editing }: { block: Block; editing: boolean }) {
+  switch (block.type) {
+    case 'image':
+      return (
+        <Image
+          source={{ uri: imageUri(block.content) }}
+          style={{ width: '100%', height: '100%', borderRadius: 4 }}
+          contentFit="cover"
+          accessibilityLabel={block.ocr_text ? `Fotoğraf: ${block.ocr_text.slice(0, 80)}` : 'Fotoğraf'}
+        />
+      );
+    case 'sticker':
+      return <StickerView id={block.content} width={block.w} height={block.h} />;
+    case 'tape':
+      return <TapeView id={block.content} width={block.w} height={block.h} />;
+    case 'text':
+      return <TextBlock block={block} editing={editing} />;
+  }
+}
 
 function TextBlock({ block, editing }: { block: Block; editing: boolean }) {
   const db = useSQLiteContext();
