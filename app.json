@@ -1,14 +1,24 @@
 {
   "expo": {
-    "name": "notapp-tmp",
-    "slug": "notapp-tmp",
+    "name": "Defter",
+    "slug": "notapp",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "icon": "./assets/images/icon.png",
-    "scheme": "notapptmp",
+    "scheme": "notapp",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "com.notapp.defter",
+      "supportsTablet": true,
+      "requireFullScreen": false,
+      "infoPlist": {
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true,
+        "NSPhotoLibraryUsageDescription": "Notlarına fotoğraf eklemek için galerine erişim gerekiyor.",
+        "NSCameraUsageDescription": "Notlarına fotoğraf çekip eklemek için kamera gerekiyor.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
