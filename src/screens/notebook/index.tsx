@@ -1,9 +1,10 @@
 import * as ImagePicker from 'expo-image-picker';
 import { router, Stack } from 'expo-router';
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useSQLiteContext } from 'expo-sqlite';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, FlatList, Pressable, Text, useWindowDimensions, View, type ListViewToken } from 'react-native';
+import { ActionSheetIOS, Alert, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View, type ListViewToken } from 'react-native';
 import { recognizeImageText, type PencilActionEvent, type PencilCanvasHandle } from 'notebook-native';
 
 import { movePage } from '@/db/merge';
@@ -24,6 +25,8 @@ const TOOLBAR_SPACE = 76;
 export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: number }) {
   const db = useSQLiteContext();
   const { width } = useWindowDimensions();
+  // The iOS 26 navigation bar floats over the content; keep our toolbar and panel below it.
+  const headerHeight = useHeaderHeight();
   const [notebook, setNotebook] = useState<Notebook | null>(null);
   const [pages, setPages] = useState<Page[] | null>(null);
   const [mode, setMode] = useState<Mode>('draw');
@@ -297,7 +300,13 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
           />
         ) : null}
 
-        <View pointerEvents="box-none" style={{ position: 'absolute', top: 0, left: 0, right: 0, paddingTop: 10 }}>
+        <View pointerEvents="box-none" style={{ position: 'absolute', top: headerHeight, left: 0, right: 0, paddingTop: 8 }}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', paddingHorizontal: 12, paddingBottom: 18 }}
+          >
             <PenToolbar
               pens={pens}
               active={active}
@@ -309,10 +318,11 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
               onRedo={() => withCurrentCanvas((c) => c.redo())}
               onAddImage={addImage}
             />
+          </ScrollView>
         </View>
       </View>
 
-      {aiOpen ? <AiPanel notebookId={id} getPageContext={getPageContext} onClose={() => setAiOpen(false)} /> : null}
+      {aiOpen ? <AiPanel topInset={headerHeight} notebookId={id} getPageContext={getPageContext} onClose={() => setAiOpen(false)} /> : null}
 
       <PenEditor
         pen={editingPen === null ? null : pens[editingPen]}

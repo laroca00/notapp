@@ -10,6 +10,8 @@ type Message = { role: 'user' | 'assistant' | 'error'; text: string };
 
 type Props = {
   notebookId: string;
+  /** Height of the floating navigation bar above the panel. */
+  topInset: number;
   /** Text of the page currently on screen (typed text + handwriting + photo text). */
   getPageContext: () => Promise<{ number: number; text: string } | null>;
   onClose: () => void;
@@ -24,7 +26,7 @@ const UNAVAILABLE: Record<NonNullable<AssistantAvailability['reason']>, string> 
   unknown: 'Apple Intelligence şu an kullanılamıyor.',
 };
 
-export function AiPanel({ notebookId, getPageContext, onClose }: Props) {
+export function AiPanel({ notebookId, topInset, getPageContext, onClose }: Props) {
   const availability = useMemo(() => assistantAvailability(), []);
   const conversationId = `nb-${notebookId}`;
   const [messages, setMessages] = useState<Message[]>([]);
@@ -66,6 +68,7 @@ export function AiPanel({ notebookId, getPageContext, onClose }: Props) {
       behavior="padding"
       style={{
         width: 380,
+        paddingTop: topInset,
         backgroundColor: colors.surface,
         borderLeftWidth: 0.5,
         borderLeftColor: colors.separator,

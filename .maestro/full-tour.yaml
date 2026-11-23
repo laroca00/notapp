@@ -67,8 +67,7 @@ appId: com.notapp.defter
 - takeScreenshot: 08-ai-paneli
 - tapOn: "Kapat"
 
-# 6) Unlimited pages
-- tapOn: "Klavyeyle yaz"
+# 6) Unlimited pages (still in keyboard mode, so a finger swipe scrolls)
 - scrollUntilVisible:
     element: "Yeni sayfa"
     direction: DOWN
