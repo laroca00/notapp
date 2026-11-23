@@ -23,7 +23,7 @@ export default function RootLayout() {
           <PreferencesProvider>
             <Stack>
               <Stack.Screen name="index" options={{ title: 'Defterler', headerLargeTitle: true }} />
-              <Stack.Screen name="notebook/[id]" options={{ title: '' }} />
+              <Stack.Screen name="notebook/[id]" options={{ title: '', headerBackTitle: 'Defterler' }} />
               <Stack.Screen name="cover" options={{ presentation: 'formSheet', title: 'Kapak' }} />
               <Stack.Screen
                 name="merge"
@@ -33,6 +33,11 @@ export default function RootLayout() {
                 }}
               />
               <Stack.Screen name="settings" options={{ presentation: 'formSheet', title: 'Ayarlar' }} />
+              <Stack.Screen name="letter" options={{ presentation: 'fullScreenModal', headerShown: false }} />
+              <Stack.Screen
+                name="celebrate"
+                options={{ presentation: 'transparentModal', animation: 'fade', headerShown: false }}
+              />
             </Stack>
           </PreferencesProvider>
         </SQLiteProvider>

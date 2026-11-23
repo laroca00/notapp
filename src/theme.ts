@@ -28,9 +28,9 @@ export const paper = {
 export const PAGE_WIDTH = 820;
 export const PAGE_HEIGHT = Math.round(PAGE_WIDTH * 1.414);
 
-export const coverColors = ['#2f4858', '#7a3e3e', '#3e6259', '#c08a3e', '#5b4b8a', '#2b2b2b', '#a35d7a', '#4f6d8f'];
-
-export const inkColors = [
-  '#111111', '#5f6368', '#1a56db', '#0e9f6e', '#e02424', '#ff8a00',
-  '#9061f9', '#e74694', '#0694a2', '#8b5a2b', '#ffd400', '#ffffff',
+// Deep tones first, then pastels. Cover text switches to dark ink on light colors.
+export const coverColors = [
+  '#2f4858', '#7a3e3e', '#3e6259', '#c08a3e', '#5b4b8a', '#2b2b2b', '#a35d7a', '#4f6d8f',
+  '#f4c2c9', '#f7d9c4', '#fbe7a1', '#cde7d8', '#c9d7f2', '#ddd0f0', '#efe6d8', '#e8a0b4',
 ];
+

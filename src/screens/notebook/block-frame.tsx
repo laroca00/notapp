@@ -2,7 +2,7 @@ import { SymbolView } from 'expo-symbols';
 import type { ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, ZoomIn } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import type { Block } from '@/db/types';
@@ -31,6 +31,8 @@ type Props = {
    * is resized, then re-rendered at the new size once the gesture ends.
    */
   scaleContent?: boolean;
+  /** Pop in with a little spring (a sticker that was just added). */
+  pop?: boolean;
   children: ReactNode;
 };
 
@@ -39,7 +41,20 @@ const HANDLE = 28;
 
 /** Positions a block on the page; when selected it can be moved, resized, rotated and deleted. */
 export function BlockFrame(props: Props) {
-  const { block, scale, selected, keepAspect, free, onSelect, onChangeFrame, onDelete, onMenu, scaleContent, children } = props;
+  const {
+    block,
+    scale,
+    selected,
+    keepAspect,
+    free,
+    onSelect,
+    onChangeFrame,
+    onDelete,
+    onMenu,
+    scaleContent,
+    pop,
+    children,
+  } = props;
   const x = useSharedValue(block.x);
   const y = useSharedValue(block.y);
   const w = useSharedValue(block.w);
@@ -99,7 +114,9 @@ export function BlockFrame(props: Props) {
     .onUpdate((e) => {
       const nw = Math.min(Math.max(MIN, start.value.w + e.translationX / scale), PAGE_WIDTH * 1.2);
       w.value = nw;
-      h.value = keepAspect ? (start.value.h * nw) / start.value.w : Math.max(MIN / 2, start.value.h + e.translationY / scale);
+      h.value = keepAspect
+        ? (start.value.h * nw) / start.value.w
+        : Math.max(MIN / 2, start.value.h + e.translationY / scale);
     })
     .onEnd(() => scheduleOnRN(commit));
 
@@ -146,95 +163,124 @@ export function BlockFrame(props: Props) {
 
   return (
     <Animated.View style={style}>
-      {selected && free ? (
-        <GestureDetector gesture={body}>
-          <View style={{ flex: 1 }}>{content}</View>
-        </GestureDetector>
-      ) : (
-        content
-      )}
-      {selected ? (
-        <>
-          <View
-            pointerEvents="none"
-            style={{ position: 'absolute', inset: -5, borderWidth: 2, borderColor: colors.tint, borderRadius: 8, borderStyle: free ? 'dashed' : 'solid' }}
-          />
-          <View style={{ position: 'absolute', top: -18, left: -18, flexDirection: 'row', gap: 8 }}>
-            <Handle icon="xmark" color="#ff3b30" label="Sil" onPress={onDelete} />
-            {onMenu ? <Handle icon="ellipsis" color={colors.tint as string} label="Seçenekler" onPress={onMenu} /> : null}
-          </View>
-          {free ? null : (
-            <GestureDetector gesture={move}>
+      {/* The pop scales this inner layer so it doesn't fight the block's rotation. */}
+      <Animated.View style={{ flex: 1 }} entering={pop ? ZoomIn.springify().damping(12).stiffness(200) : undefined}>
+        {selected && free ? (
+          <GestureDetector gesture={body}>
+            <View style={{ flex: 1 }}>{content}</View>
+          </GestureDetector>
+        ) : (
+          content
+        )}
+        {selected ? (
+          <>
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                inset: -5,
+                borderWidth: 2,
+                borderColor: colors.tint,
+                borderRadius: 8,
+                borderStyle: free ? 'dashed' : 'solid',
+              }}
+            />
+            <View style={{ position: 'absolute', top: -18, left: -18, flexDirection: 'row', gap: 8 }}>
+              <Handle icon="xmark" color="#ff3b30" label="Sil" onPress={onDelete} />
+              {onMenu ? (
+                <Handle icon="ellipsis" color={colors.tint as string} label="Seçenekler" onPress={onMenu} />
+              ) : null}
+            </View>
+            {free ? null : (
+              <GestureDetector gesture={move}>
+                <View
+                  hitSlop={12}
+                  accessibilityLabel="Taşı"
+                  style={{
+                    position: 'absolute',
+                    top: -30,
+                    alignSelf: 'center',
+                    paddingHorizontal: 14,
+                    paddingVertical: 4,
+                    borderRadius: 12,
+                    backgroundColor: colors.tint,
+                  }}
+                >
+                  <SymbolView name="arrow.up.and.down.and.arrow.left.and.right" size={14} tintColor="#fff" />
+                </View>
+              </GestureDetector>
+            )}
+            {free ? (
+              <GestureDetector gesture={spin}>
+                <View
+                  hitSlop={12}
+                  accessibilityLabel="Döndür"
+                  style={{
+                    position: 'absolute',
+                    top: -HANDLE,
+                    right: -HANDLE,
+                    width: HANDLE,
+                    height: HANDLE,
+                    borderRadius: HANDLE / 2,
+                    backgroundColor: '#fff',
+                    borderWidth: 2,
+                    borderColor: colors.tint,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <SymbolView name="arrow.clockwise" size={13} weight="bold" tintColor={colors.tint} />
+                </View>
+              </GestureDetector>
+            ) : null}
+            <GestureDetector gesture={resize}>
               <View
-                hitSlop={12}
-                accessibilityLabel="Taşı"
+                hitSlop={14}
+                accessibilityLabel="Boyutlandır"
                 style={{
                   position: 'absolute',
-                  top: -30,
-                  alignSelf: 'center',
-                  paddingHorizontal: 14,
-                  paddingVertical: 4,
+                  right: -14,
+                  bottom: -14,
+                  width: 24,
+                  height: 24,
                   borderRadius: 12,
-                  backgroundColor: colors.tint,
-                }}
-              >
-                <SymbolView name="arrow.up.and.down.and.arrow.left.and.right" size={14} tintColor="#fff" />
-              </View>
-            </GestureDetector>
-          )}
-          {free ? (
-            <GestureDetector gesture={spin}>
-              <View
-                hitSlop={12}
-                accessibilityLabel="Döndür"
-                style={{
-                  position: 'absolute',
-                  top: -HANDLE,
-                  right: -HANDLE,
-                  width: HANDLE,
-                  height: HANDLE,
-                  borderRadius: HANDLE / 2,
                   backgroundColor: '#fff',
                   borderWidth: 2,
                   borderColor: colors.tint,
-                  alignItems: 'center',
-                  justifyContent: 'center',
                 }}
-              >
-                <SymbolView name="arrow.clockwise" size={13} weight="bold" tintColor={colors.tint} />
-              </View>
+              />
             </GestureDetector>
-          ) : null}
-          <GestureDetector gesture={resize}>
-            <View
-              hitSlop={14}
-              accessibilityLabel="Boyutlandır"
-              style={{
-                position: 'absolute',
-                right: -14,
-                bottom: -14,
-                width: 24,
-                height: 24,
-                borderRadius: 12,
-                backgroundColor: '#fff',
-                borderWidth: 2,
-                borderColor: colors.tint,
-              }}
-            />
-          </GestureDetector>
-        </>
-      ) : null}
+          </>
+        ) : null}
+      </Animated.View>
     </Animated.View>
   );
 }
 
-function Handle({ icon, color, label, onPress }: { icon: 'xmark' | 'ellipsis'; color: string; label: string; onPress: () => void }) {
+function Handle({
+  icon,
+  color,
+  label,
+  onPress,
+}: {
+  icon: 'xmark' | 'ellipsis';
+  color: string;
+  label: string;
+  onPress: () => void;
+}) {
   return (
     <Pressable
       onPress={onPress}
       hitSlop={10}
       accessibilityLabel={label}
-      style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: color, alignItems: 'center', justifyContent: 'center' }}
+      style={{
+        width: 28,
+        height: 28,
+        borderRadius: 14,
+        backgroundColor: color,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
     >
       <SymbolView name={icon} size={13} weight="bold" tintColor="#fff" />
     </Pressable>

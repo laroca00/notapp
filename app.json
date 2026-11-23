@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Defter",
+    "name": "Pelin'in Defteri",
     "slug": "notapp",
     "version": "1.0.0",
     "orientation": "default",
@@ -8,15 +8,15 @@
     "scheme": "notapp",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon",
+      "icon": "./assets/images/icon.png",
       "bundleIdentifier": "com.notapp.defter",
       "supportsTablet": true,
       "requireFullScreen": false,
       "infoPlist": {
         "UIFileSharingEnabled": true,
         "LSSupportsOpeningDocumentsInPlace": true,
-        "NSPhotoLibraryUsageDescription": "Notlarına fotoğraf eklemek için galerine erişim gerekiyor.",
-        "NSCameraUsageDescription": "Notlarına fotoğraf çekip eklemek için kamera gerekiyor.",
+        "NSPhotoLibraryUsageDescription": "Defterlerine fotoğraf ve sticker eklemek için galerine erişim gerekiyor.",
+        "NSCameraUsageDescription": "Defterlerine fotoğraf çekip eklemek için kamera gerekiyor.",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
@@ -38,9 +38,13 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#ffe3ea",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 180,
+          "dark": {
+            "backgroundColor": "#2a1d22",
+            "image": "./assets/images/splash-icon.png"
+          }
         }
       ],
       "expo-sqlite",

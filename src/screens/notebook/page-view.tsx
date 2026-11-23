@@ -1,7 +1,7 @@
-import { Image } from 'expo-image';
 import { useSQLiteContext } from 'expo-sqlite';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, Text, TextInput, View } from 'react-native';
+import { ActionSheetIOS, Alert, Pressable, Text, TextInput, View } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import {
   PencilCanvas,
   recognizeDrawingText,
@@ -12,12 +12,16 @@ import {
 } from 'notebook-native';
 
 import { addBlock, deleteBlock, listBlocks, savePageDrawing, updateBlock } from '@/db/notebooks';
-import type { Block, Page } from '@/db/types';
-import { deleteImages, imageUri } from '@/storage/images';
+import { parseJson, type Block, type BlockStyle, type Page, type PaperKind } from '@/db/types';
+import { LINE_GAP, PaperBackground } from '@/paper/paper-background';
+import { paperTones } from '@/paper/paper';
+import { usePreferences } from '@/hooks/use-preferences';
+import { deleteImages } from '@/storage/images';
 import { colors, PAGE_HEIGHT, PAGE_WIDTH, paper } from '@/theme';
 import { StickerView } from '@/stickers/sticker-view';
 import { TapeView } from '@/stickers/tape-view';
 import { BlockFrame, type Frame } from './block-frame';
+import { PHOTO_FRAMES, PhotoBlock } from './photo-block';
 
 export type Mode = 'draw' | 'type';
 
@@ -37,23 +41,9 @@ type Props = {
   registerCanvas: (pageId: string, handle: PencilCanvasHandle | null) => void;
   /** A block just added from outside (sticker, photo) that should start selected. */
   focusBlockId?: string | null;
+  paperKind: PaperKind;
+  paperColor: string;
 };
-
-const LINE_GAP = 34;
-const TOP_MARGIN = 90;
-
-function Paper() {
-  const lines = [];
-  for (let y = TOP_MARGIN; y < PAGE_HEIGHT - 20; y += LINE_GAP) {
-    lines.push(<View key={y} style={{ position: 'absolute', left: 0, right: 0, top: y, height: 1, backgroundColor: paper.rule }} />);
-  }
-  return (
-    <View pointerEvents="none" style={{ position: 'absolute', inset: 0 }}>
-      {lines}
-      <View style={{ position: 'absolute', top: 0, bottom: 0, left: 72, width: 1.5, backgroundColor: paper.margin }} />
-    </View>
-  );
-}
 
 export const PageView = memo(function PageView(props: Props) {
   const { page, pageNumber, scale, mode, tool, drawing, blocksVersion } = props;
@@ -68,6 +58,10 @@ export const PageView = memo(function PageView(props: Props) {
   }
   // Switching back to the pen drops any block selection.
   const selected = mode === 'type' ? selectedId : null;
+  const tones = paperTones(props.paperColor);
+  const reduceMotion = useReducedMotion();
+  const { prefs } = usePreferences();
+  const animate = prefs.animations && !reduceMotion;
   const latest = useRef<{ drawing: string; ocr: string }>({ drawing: drawing ?? page.drawing ?? '', ocr: page.ocr_text });
   const ocrTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -128,6 +122,30 @@ export const PageView = memo(function PageView(props: Props) {
     setSelected(null);
   };
 
+  const setStyle = (block: Block, patch: BlockStyle) => {
+    const style = JSON.stringify({ ...parseJson<BlockStyle>(block.style, {}), ...patch });
+    setBlocks((list) => list.map((b) => (b.id === block.id ? { ...b, style } : b)));
+    updateBlock(db, block.id, { style });
+  };
+
+  // "…" on a selected photo: frame style and polaroid caption.
+  const photoMenu = (block: Block) => {
+    const options = [...PHOTO_FRAMES.map((f) => f.title), 'Altyazı yaz', 'Vazgeç'];
+    ActionSheetIOS.showActionSheetWithOptions({ title: 'Fotoğraf', options, cancelButtonIndex: options.length - 1 }, (i) => {
+      if (i < PHOTO_FRAMES.length) setStyle(block, { frame: PHOTO_FRAMES[i].id });
+      else if (i === PHOTO_FRAMES.length) {
+        const current = parseJson<BlockStyle>(block.style, {});
+        Alert.prompt(
+          'Altyazı',
+          'Polaroidin altında görünür.',
+          (caption) => setStyle(block, { caption: caption ?? '', frame: 'polaroid' }),
+          'plain-text',
+          current.caption ?? '',
+        );
+      }
+    });
+  };
+
   const changeFrame = (block: Block, frame: Frame) => {
     setBlocks((list) => list.map((b) => (b.id === block.id ? { ...b, ...frame } : b)));
     updateBlock(db, block.id, frame);
@@ -139,7 +157,7 @@ export const PageView = memo(function PageView(props: Props) {
         style={{
           width: PAGE_WIDTH,
           height: PAGE_HEIGHT,
-          backgroundColor: paper.background,
+          backgroundColor: props.paperColor,
           transformOrigin: 'top left',
           transform: [{ scale }],
           borderRadius: 4,
@@ -147,7 +165,7 @@ export const PageView = memo(function PageView(props: Props) {
           overflow: 'hidden',
         }}
       >
-        <Paper />
+        <PaperBackground kind={props.paperKind} color={props.paperColor} />
 
         {/* Tapping empty paper in type mode starts a text box there. */}
         <Pressable
@@ -169,8 +187,10 @@ export const PageView = memo(function PageView(props: Props) {
               onSelect={() => setSelected(block.id)}
               onChangeFrame={(f) => changeFrame(block, f)}
               onDelete={() => removeBlock(block)}
+              onMenu={block.type === 'image' ? () => photoMenu(block) : undefined}
+              pop={animate && block.id === props.focusBlockId}
             >
-              <BlockContent block={block} editing={selected === block.id} />
+              <BlockContent block={block} editing={selected === block.id} darkPaper={tones.dark} />
             </BlockFrame>
           ))}
         </View>
@@ -198,27 +218,20 @@ export const PageView = memo(function PageView(props: Props) {
   );
 });
 
-function BlockContent({ block, editing }: { block: Block; editing: boolean }) {
+function BlockContent({ block, editing, darkPaper }: { block: Block; editing: boolean; darkPaper: boolean }) {
   switch (block.type) {
     case 'image':
-      return (
-        <Image
-          source={{ uri: imageUri(block.content) }}
-          style={{ width: '100%', height: '100%', borderRadius: 4 }}
-          contentFit="cover"
-          accessibilityLabel={block.ocr_text ? `Fotoğraf: ${block.ocr_text.slice(0, 80)}` : 'Fotoğraf'}
-        />
-      );
+      return <PhotoBlock block={block} />;
     case 'sticker':
       return <StickerView id={block.content} width={block.w} height={block.h} />;
     case 'tape':
       return <TapeView id={block.content} width={block.w} height={block.h} />;
     case 'text':
-      return <TextBlock block={block} editing={editing} />;
+      return <TextBlock block={block} editing={editing} darkPaper={darkPaper} />;
   }
 }
 
-function TextBlock({ block, editing }: { block: Block; editing: boolean }) {
+function TextBlock({ block, editing, darkPaper }: { block: Block; editing: boolean; darkPaper: boolean }) {
   const db = useSQLiteContext();
   const [text, setText] = useState(block.content);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -247,7 +260,7 @@ function TextBlock({ block, editing }: { block: Block; editing: boolean }) {
       scrollEnabled={false}
       placeholder={editing ? 'Yaz…' : undefined}
       placeholderTextColor="#9aa0a6"
-      style={{ fontSize: 20, lineHeight: LINE_GAP, color: '#1d1d1f', padding: 6, minHeight: 40 }}
+      style={{ fontSize: 20, lineHeight: LINE_GAP, color: darkPaper ? '#f2f2f7' : '#1d1d1f', padding: 6, minHeight: 40 }}
     />
   );
 }

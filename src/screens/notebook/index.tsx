@@ -4,19 +4,46 @@ import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useSQLiteContext } from 'expo-sqlite';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActionSheetIOS, Alert, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View, type ListViewToken } from 'react-native';
+import {
+  ActionSheetIOS,
+  Alert,
+  FlatList,
+  Pressable,
+  ScrollView,
+  Text,
+  useWindowDimensions,
+  View,
+  type ListViewToken,
+} from 'react-native';
+import Animated, { FadeInDown, useReducedMotion } from 'react-native-reanimated';
 import { recognizeImageText, type PencilActionEvent, type PencilCanvasHandle } from 'notebook-native';
 
 import { movePage } from '@/db/merge';
-import { addBlock, appendPage, deletePage, getNotebook, listBlocks, listNotebooks, listPages, updateBlock } from '@/db/notebooks';
+import {
+  addBlock,
+  appendPage,
+  deletePage,
+  getNotebook,
+  listBlocks,
+  listNotebooks,
+  listPages,
+  setNotebookPaper,
+  setPagePaper,
+  updateBlock,
+} from '@/db/notebooks';
 import type { Notebook, Page } from '@/db/types';
 import { usePens } from '@/hooks/use-pens';
+import { usePreferences } from '@/hooks/use-preferences';
+import { resolvePaper } from '@/paper/paper';
+import { PaperPicker, type PaperScope } from '@/paper/paper-picker';
 import { deleteImages, importImage, imageUri } from '@/storage/images';
 import { resolveSticker } from '@/stickers/catalog';
 import { StickerSheet, type StickerPick } from '@/stickers/sticker-sheet';
 import { colors, PAGE_HEIGHT, PAGE_WIDTH } from '@/theme';
 import { AiPanel } from './ai-panel';
 import { PageView, type Mode } from './page-view';
+import { CoverOpening } from './cover-opening';
+import { framedSize } from './photo-block';
 import { PenEditor } from './pen-editor';
 import { PenToolbar } from './pen-toolbar';
 
@@ -39,6 +66,14 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
   // A block added from the toolbar (sticker, tape, photo) that its page should select.
   const [focus, setFocus] = useState<{ pageId: string; blockId: string } | null>(null);
   const scrollY = useRef(0);
+  const { prefs } = usePreferences();
+  const reduceMotion = useReducedMotion();
+  const animate = prefs.animations && !reduceMotion;
+  // Pages present when the notebook opened; pages added later slide in.
+  const [initialIds, setInitialIds] = useState<Set<string> | null>(null);
+  const [paperPicker, setPaperPicker] = useState<{ mode: 'change' | 'new'; page: Page | null } | null>(null);
+  const paperDefaults = { paper: prefs.defaultPaper, color: prefs.defaultPaperColor };
+  const paperOf = (page: Page) => resolvePaper(page, notebook?.paper, paperDefaults);
   const viewportH = useRef(0);
   const { pens, active, select, swapToPrevious, updatePen, canvasTool } = usePens();
 
@@ -62,6 +97,7 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
       if (!alive) return;
       setNotebook(nb);
       setPages(ps);
+      setInitialIds(new Set(ps.map((p) => p.id)));
       currentPage.current = ps[Math.max(0, (initialPage ?? 1) - 1)] ?? ps[0] ?? null;
     });
     return () => {
@@ -153,6 +189,7 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
     h: number;
     rotation?: number;
     ocrText?: string;
+    style?: string;
   }) => {
     const page = currentPage.current;
     if (!page) return null;
@@ -164,6 +201,8 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
     const block = await addBlock(db, { pageId: page.id, ...input, x, y });
     setBlocksVersion((v) => v + 1);
     setFocus({ pageId: page.id, blockId: block.id });
+    // Forget the focus once it has been adopted, so a page re-mounting later doesn't pop it again.
+    setTimeout(() => setFocus((f) => (f?.blockId === block.id ? null : f)), 1500);
     setMode('type');
     return block;
   };
@@ -171,7 +210,13 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
   const addSticker = async (pick: StickerPick) => {
     setStickersOpen(false);
     if (pick.type === 'tape') {
-      await placeBlock({ type: 'tape', content: pick.id, w: 240, h: 40, rotation: Math.round((Math.random() - 0.5) * 16) });
+      await placeBlock({
+        type: 'tape',
+        content: pick.id,
+        w: 240,
+        h: 40,
+        rotation: Math.round((Math.random() - 0.5) * 16),
+      });
     } else {
       const w = pick.aspect < 0.6 ? 200 : 130;
       const def = resolveSticker(pick.id);
@@ -199,7 +244,7 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
           if (i === 1) {
             const perm = await ImagePicker.requestCameraPermissionsAsync();
             if (!perm.granted) {
-              Alert.alert('Kamera izni yok', 'Ayarlar › Defter bölümünden kameraya izin verebilirsin.');
+              Alert.alert('Kamera izni yok', "Ayarlar › Pelin'in Defteri bölümünden kameraya izin verebilirsin.");
               return;
             }
             result = await ImagePicker.launchCameraAsync({ quality: 0.8 });
@@ -215,7 +260,16 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
             w = Math.round((w * PAGE_HEIGHT * 0.6) / h);
             h = Math.round(PAGE_HEIGHT * 0.6);
           }
-          const block = await placeBlock({ type: 'image', content: name, w, h });
+          const frame = prefs.photoFrame;
+          const size = framedSize(frame, w, h);
+          const block = await placeBlock({
+            type: 'image',
+            content: name,
+            ...size,
+            // A slight tilt makes framed photos look stuck on, not pasted in.
+            rotation: frame === 'none' ? 0 : Math.round((Math.random() - 0.5) * 8),
+            style: JSON.stringify({ frame }),
+          });
           if (!block) return;
           // Text inside the photo becomes searchable too.
           recognizeImageText(imageUri(name))
@@ -228,11 +282,39 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
     );
   };
 
+  const applyPaper = async (choice: { kind: Page['paper'] & string; color: string; scope: PaperScope }) => {
+    const target = paperPicker?.page;
+    setPaperPicker(null);
+    if (choice.scope === 'new') {
+      const page = await appendPage(db, id, choice.kind, choice.color);
+      setPages((ps) => (ps ? [...ps, page] : [page]));
+      setTimeout(() => list.current?.scrollToEnd({ animated: true }), 250);
+    } else if (choice.scope === 'notebook') {
+      await setNotebookPaper(db, id, choice.kind, choice.color);
+      load();
+    } else if (target) {
+      await setPagePaper(db, target.id, choice.kind, choice.color);
+      setPages(
+        (ps) =>
+          ps?.map((p) => (p.id === target.id ? { ...p, paper: choice.kind, paper_color: choice.color } : p)) ?? ps,
+      );
+    }
+  };
+
   const pageMenu = useCallback(
     (page: Page) => {
       ActionSheetIOS.showActionSheetWithOptions(
-        { options: ['Başka deftere taşı', 'Sayfayı sil', 'Vazgeç'], cancelButtonIndex: 2, destructiveButtonIndex: 1 },
-        async (i) => {
+        {
+          options: ['Kâğıdı değiştir', 'Başka deftere taşı', 'Sayfayı sil', 'Vazgeç'],
+          cancelButtonIndex: 3,
+          destructiveButtonIndex: 2,
+        },
+        async (choice) => {
+          if (choice === 0) {
+            setPaperPicker({ mode: 'change', page });
+            return;
+          }
+          const i = choice - 1;
           if (i === 0) {
             const others = (await listNotebooks(db)).filter((n) => n.id !== id);
             if (others.length === 0) {
@@ -240,7 +322,11 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
               return;
             }
             ActionSheetIOS.showActionSheetWithOptions(
-              { title: 'Hangi deftere?', options: [...others.map((n) => n.title), 'Vazgeç'], cancelButtonIndex: others.length },
+              {
+                title: 'Hangi deftere?',
+                options: [...others.map((n) => n.title), 'Vazgeç'],
+                cancelButtonIndex: others.length,
+              },
               async (j) => {
                 if (j >= others.length) return;
                 await movePage(db, page.id, others[j].id);
@@ -287,7 +373,11 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
                 <SymbolView name="book.closed" size={22} tintColor={colors.tint} />
               </Pressable>
               <Pressable onPress={() => setAiOpen((o) => !o)} hitSlop={10} accessibilityLabel="Yapay zekâya sor">
-                <SymbolView name={aiOpen ? 'sparkles.rectangle.stack.fill' : 'sparkles'} size={22} tintColor={colors.tint} />
+                <SymbolView
+                  name={aiOpen ? 'sparkles.rectangle.stack.fill' : 'sparkles'}
+                  size={22}
+                  tintColor={colors.tint}
+                />
               </Pressable>
             </View>
           ),
@@ -299,7 +389,7 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
             ref={list}
             data={pages}
             keyExtractor={(p) => p.id}
-            extraData={`${scale}-${mode}-${blocksVersion}-${canvasTool.kind}-${canvasTool.color}-${canvasTool.width}-${focus?.blockId}`}
+            extraData={`${scale}-${mode}-${blocksVersion}-${canvasTool.kind}-${canvasTool.color}-${canvasTool.width}-${focus?.blockId}-${notebook?.paper}-${prefs.defaultPaper}-${prefs.defaultPaperColor}`}
             contentInsetAdjustmentBehavior="automatic"
             onScroll={(e) => {
               scrollY.current = e.nativeEvent.contentOffset.y;
@@ -320,7 +410,12 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
             onViewableItemsChanged={onViewable}
             viewabilityConfig={{ itemVisiblePercentThreshold: 40 }}
             renderItem={({ item, index }) => (
-              <View style={{ height: rowHeight }}>
+              <Animated.View
+                style={{ height: rowHeight }}
+                entering={
+                  animate && initialIds && !initialIds.has(item.id) ? FadeInDown.springify().damping(18) : undefined
+                }
+              >
                 <PageView
                   page={item}
                   pageNumber={index + 1}
@@ -335,33 +430,60 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
                   onPageMenu={pageMenu}
                   registerCanvas={registerCanvas}
                   focusBlockId={focus?.pageId === item.id ? focus.blockId : null}
+                  paperKind={paperOf(item).kind}
+                  paperColor={paperOf(item).color}
                 />
-              </View>
+              </Animated.View>
             )}
             ListFooterComponent={
-              <Pressable
-                onPress={addPage}
-                style={({ pressed }) => ({
-                  alignSelf: 'center',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 8,
-                  paddingVertical: 14,
-                  paddingHorizontal: 22,
-                  borderRadius: 14,
-                  borderCurve: 'continuous',
-                  backgroundColor: colors.surface,
-                  opacity: pressed ? 0.7 : 1,
-                })}
-              >
-                <SymbolView name="plus" size={18} tintColor={colors.tint} />
-                <Text style={{ color: colors.tint, fontSize: 16, fontWeight: '600' }}>Yeni sayfa</Text>
-              </Pressable>
+              <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 12 }}>
+                <Pressable
+                  onPress={addPage}
+                  style={({ pressed }) => ({
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                    paddingVertical: 14,
+                    paddingHorizontal: 22,
+                    borderRadius: 14,
+                    borderCurve: 'continuous',
+                    backgroundColor: colors.surface,
+                    opacity: pressed ? 0.7 : 1,
+                  })}
+                >
+                  <SymbolView name="plus" size={18} tintColor={colors.tint} />
+                  <Text style={{ color: colors.tint, fontSize: 16, fontWeight: '600' }}>Yeni sayfa</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => setPaperPicker({ mode: 'new', page: null })}
+                  style={({ pressed }) => ({
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                    paddingVertical: 14,
+                    paddingHorizontal: 22,
+                    borderRadius: 14,
+                    borderCurve: 'continuous',
+                    backgroundColor: colors.surface,
+                    opacity: pressed ? 0.7 : 1,
+                  })}
+                >
+                  <SymbolView name="doc.badge.plus" size={18} tintColor={colors.tint} />
+                  <Text style={{ color: colors.tint, fontSize: 16, fontWeight: '600' }}>Şablonla ekle</Text>
+                </Pressable>
+              </View>
             }
           />
         ) : null}
 
-        <View pointerEvents="box-none" style={{ position: 'absolute', top: headerHeight, left: 0, right: 0, paddingTop: 8 }}>
+        {animate && notebook && pages && (initialPage ?? 1) === 1 ? (
+          <CoverOpening notebook={notebook} width={PAGE_WIDTH * scale} top={headerHeight + TOOLBAR_SPACE} />
+        ) : null}
+
+        <View
+          pointerEvents="box-none"
+          style={{ position: 'absolute', top: headerHeight, left: 0, right: 0, paddingTop: 8 }}
+        >
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -384,7 +506,24 @@ export function NotebookScreen({ id, initialPage }: { id: string; initialPage?: 
         </View>
       </View>
 
-      {aiOpen ? <AiPanel topInset={headerHeight} notebookId={id} getPageContext={getPageContext} onClose={() => setAiOpen(false)} /> : null}
+      {aiOpen ? (
+        <AiPanel
+          topInset={headerHeight}
+          notebookId={id}
+          getPageContext={getPageContext}
+          onClose={() => setAiOpen(false)}
+        />
+      ) : null}
+
+      <PaperPicker
+        visible={!!paperPicker}
+        mode={paperPicker?.mode ?? 'change'}
+        initial={
+          paperPicker?.page ? paperOf(paperPicker.page) : { kind: prefs.defaultPaper, color: prefs.defaultPaperColor }
+        }
+        onDone={applyPaper}
+        onClose={() => setPaperPicker(null)}
+      />
 
       <StickerSheet visible={stickersOpen} onPick={addSticker} onClose={() => setStickersOpen(false)} />
 

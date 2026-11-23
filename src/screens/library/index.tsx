@@ -1,16 +1,23 @@
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, Pressable, Text, useWindowDimensions, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Alert, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 
 import { NotebookCover } from '@/components/notebook-cover';
+import { notebookTags } from '@/covers/cover-style';
 import { deleteNotebook, listNotebooks } from '@/db/notebooks';
 import { search, type SearchHit } from '@/db/search';
 import type { NotebookSummary } from '@/db/types';
+import { usePreferences } from '@/hooks/use-preferences';
+import { getSetting } from '@/db/settings';
+import { personal } from '@/personal/config';
+import { greeting } from '@/personal/greeting';
+import { pendingSurprise } from '@/personal/surprises';
 import { deleteImages } from '@/storage/images';
 import { colors } from '@/theme';
 import { SearchResults } from './search-results';
+import { ShelfView } from './shelf';
 
 function HeaderButton({ icon, label, onPress }: { icon: SFSymbol; label: string; onPress: () => void }) {
   return (
@@ -28,6 +35,10 @@ export function Library() {
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [tagFilter, setTagFilter] = useState<string | null>(null);
+  const [now, setNow] = useState(() => new Date());
+  const { prefs } = usePreferences();
+  const surpriseChecked = useRef(false);
 
   const load = useCallback(async () => {
     setNotebooks(await listNotebooks(db));
@@ -36,7 +47,19 @@ export function Library() {
   useFocusEffect(
     useCallback(() => {
       load();
-    }, [load]),
+      setNow(new Date()); // keep the greeting in step with the time of day
+      // Once per launch: the letter from config.ts, or a birthday / anniversary celebration.
+      if (!surpriseChecked.current) {
+        surpriseChecked.current = true;
+        getSetting<string[]>(db, 'surprisesSeen', []).then((seen) => {
+          const s = pendingSurprise(new Date(), personal, seen);
+          if (s?.kind === 'letter') router.push('/letter');
+          if (s?.kind === 'celebrate') {
+            router.push({ pathname: '/celebrate', params: { key: s.key, message: s.message, emoji: s.emoji } });
+          }
+        });
+      }
+    }, [db, load]),
   );
 
   useEffect(() => {
@@ -77,6 +100,52 @@ export function Library() {
     ]);
   };
 
+  const usedTags = prefs.tags.filter((t) => notebooks?.some((n) => notebookTags(n).includes(t.name)));
+  const activeFilter = tagFilter && usedTags.some((t) => t.name === tagFilter) ? tagFilter : null;
+  const shown = (notebooks ?? []).filter((n) => !activeFilter || notebookTags(n).includes(activeFilter));
+
+  const openNotebook = (item: NotebookSummary) => (selecting ? toggle(item.id) : router.push(`/notebook/${item.id}`));
+  const editCover = (item: NotebookSummary) =>
+    selecting ? toggle(item.id) : router.push({ pathname: '/cover', params: { id: item.id } });
+
+  const tagChips = usedTags.length ? (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={{ gap: 8, paddingHorizontal: prefs.libraryView === 'shelf' ? 40 : 0, paddingBottom: 8 }}
+    >
+      {[{ name: 'Tümü', color: colors.tint as string }, ...usedTags].map((t) => {
+        const on = t.name === 'Tümü' ? !activeFilter : activeFilter === t.name;
+        return (
+          <Pressable
+            key={t.name}
+            onPress={() => setTagFilter(t.name === 'Tümü' ? null : t.name)}
+            accessibilityState={{ selected: on }}
+            style={{
+              paddingHorizontal: 14,
+              paddingVertical: 7,
+              borderRadius: 16,
+              backgroundColor: on ? t.color : colors.surface,
+              borderWidth: 1.5,
+              borderColor: t.color,
+            }}
+          >
+            <Text style={{ color: on ? '#fff' : colors.label, fontSize: 14, fontWeight: '600' }}>{t.name}</Text>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  ) : undefined;
+
+  const emptyState =
+    notebooks === null ? undefined : (
+      <View style={{ alignItems: 'center', gap: 12, paddingTop: 120 }}>
+        <SymbolView name="book.closed" size={48} tintColor={colors.tertiaryLabel} />
+        <Text style={{ color: colors.label, fontSize: 20, fontWeight: '600' }}>Henüz defter yok</Text>
+        <Text style={{ color: colors.secondaryLabel, fontSize: 15 }}>Sağ üstteki + ile ilk defterini oluştur.</Text>
+      </View>
+    );
+
   const gap = 28;
   const padding = 32;
   const columns = Math.max(2, Math.floor((width - padding * 2 + gap) / (180 + gap)));
@@ -86,6 +155,7 @@ export function Library() {
     <>
       <Stack.Screen
         options={{
+          title: prefs.greeting ? greeting(now) : 'Defterler',
           headerSearchBarOptions: {
             placeholder: 'Notlarında ara',
             onChangeText: (e) => setQuery(e.nativeEvent.text),
@@ -111,35 +181,47 @@ export function Library() {
       />
       {query.trim() ? (
         <SearchResults query={query} hits={hits} />
+      ) : prefs.libraryView === 'shelf' ? (
+        <ShelfView
+          notebooks={shown}
+          width={width}
+          bottomInset={selecting ? 120 : 48}
+          header={tagChips}
+          empty={emptyState}
+          renderCover={(item, w, tilt) => (
+            <View style={{ transform: [{ rotate: `${tilt}deg` }] }}>
+              <NotebookCover
+                notebook={item}
+                width={w}
+                compact
+                selecting={selecting}
+                selected={selected.includes(item.id)}
+                onPress={() => openNotebook(item)}
+                onLongPress={() => editCover(item)}
+              />
+            </View>
+          )}
+        />
       ) : (
         <FlatList
           key={columns}
-          data={notebooks ?? []}
+          data={shown}
           numColumns={columns}
           keyExtractor={(n) => n.id}
           contentInsetAdjustmentBehavior="automatic"
           style={{ backgroundColor: colors.background }}
           contentContainerStyle={{ padding, gap: 36, paddingBottom: selecting ? 120 : 48 }}
           columnWrapperStyle={{ gap }}
-          ListEmptyComponent={
-            notebooks === null ? undefined : (
-              <View style={{ alignItems: 'center', gap: 12, paddingTop: 120 }}>
-                <SymbolView name="book.closed" size={48} tintColor={colors.tertiaryLabel} />
-                <Text style={{ color: colors.label, fontSize: 20, fontWeight: '600' }}>Henüz defter yok</Text>
-                <Text style={{ color: colors.secondaryLabel, fontSize: 15 }}>Sağ üstteki + ile ilk defterini oluştur.</Text>
-              </View>
-            )
-          }
+          ListHeaderComponent={tagChips}
+          ListEmptyComponent={emptyState}
           renderItem={({ item }) => (
             <NotebookCover
               notebook={item}
               width={coverWidth}
               selecting={selecting}
               selected={selected.includes(item.id)}
-              onPress={() => (selecting ? toggle(item.id) : router.push(`/notebook/${item.id}`))}
-              onLongPress={() =>
-                selecting ? toggle(item.id) : router.push({ pathname: '/cover', params: { id: item.id } })
-              }
+              onPress={() => openNotebook(item)}
+              onLongPress={() => editCover(item)}
             />
           )}
         />

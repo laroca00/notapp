@@ -16,6 +16,8 @@ export type Preferences = {
   penPack: string;
   photoFrame: PhotoFrame;
   tags: Tag[];
+  /** Colors picked with the color picker, most recent first. */
+  customColors: string[];
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -26,6 +28,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   defaultPaperColor: '#fbfaf6',
   penPack: 'classic',
   photoFrame: 'polaroid',
+  customColors: [],
   tags: [
     { name: 'Okul', color: '#7aa6d8' },
     { name: 'Günlük', color: '#e59bb4' },

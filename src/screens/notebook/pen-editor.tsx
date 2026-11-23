@@ -1,7 +1,12 @@
-import { Modal, Pressable, Text, View } from 'react-native';
+import { SymbolView } from 'expo-symbols';
+import { useState } from 'react';
+import { Modal, Pressable, ScrollView, Text, View } from 'react-native';
 
 import { WIDTHS, type PenPreset } from '@/hooks/use-pens';
-import { colors, inkColors } from '@/theme';
+import { usePreferences } from '@/hooks/use-preferences';
+import { ColorPicker } from '@/pens/color-picker';
+import { packColors, rememberColor } from '@/pens/packs';
+import { colors } from '@/theme';
 
 type Props = {
   pen: PenPreset | null;
@@ -17,9 +22,20 @@ const KINDS: { kind: PenPreset['kind']; label: string }[] = [
 
 /** Every change applies immediately, so the pen is ready the moment the sheet closes. */
 export function PenEditor({ pen, onChange, onClose }: Props) {
+  const { prefs, update } = usePreferences();
+  const [picking, setPicking] = useState(false);
+  const pack = packColors(prefs.penPack);
+
+  const close = () => {
+    // Colors chosen with the picker are kept as "Özel" swatches for next time.
+    if (pen && !pack.includes(pen.color)) update({ customColors: rememberColor(prefs.customColors, pen.color) });
+    setPicking(false);
+    onClose();
+  };
+
   return (
-    <Modal visible={!!pen} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.15)', alignItems: 'center', paddingTop: 140 }}>
+    <Modal visible={!!pen} transparent animationType="fade" onRequestClose={close}>
+      <Pressable onPress={close} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.15)', alignItems: 'center', paddingTop: 140 }}>
         {pen ? (
           <Pressable
             onPress={() => {}}
@@ -55,7 +71,7 @@ export function PenEditor({ pen, onChange, onClose }: Props) {
             </View>
 
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-              {inkColors.map((c) => (
+              {pack.map((c) => (
                 <Pressable
                   key={c}
                   onPress={() => onChange({ ...pen, color: c })}
@@ -74,6 +90,37 @@ export function PenEditor({ pen, onChange, onClose }: Props) {
                   }}
                 />
               ))}
+            </View>
+
+            <View style={{ gap: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Text style={{ flex: 1, color: colors.secondaryLabel, fontSize: 13, fontWeight: '600' }}>ÖZEL RENKLER</Text>
+                <Pressable onPress={() => setPicking((p) => !p)} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <SymbolView name={picking ? 'chevron.up' : 'paintpalette.fill'} size={15} tintColor={colors.tint} />
+                  <Text style={{ color: colors.tint, fontSize: 15, fontWeight: '600' }}>{picking ? 'Kapat' : 'Renk seç'}</Text>
+                </Pressable>
+              </View>
+              {prefs.customColors.length ? (
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, padding: 3 }}>
+                  {prefs.customColors.map((c) => (
+                    <Pressable
+                      key={c}
+                      onPress={() => onChange({ ...pen, color: c })}
+                      accessibilityLabel={`Renk ${c}`}
+                      style={{
+                        width: 32,
+                        height: 32,
+                        borderRadius: 16,
+                        backgroundColor: c,
+                        outlineColor: colors.tint,
+                        outlineWidth: c === pen.color ? 3 : 0,
+                        outlineOffset: 2,
+                      }}
+                    />
+                  ))}
+                </ScrollView>
+              ) : null}
+              {picking ? <ColorPicker color={pen.color} width={340} onChange={(c) => onChange({ ...pen, color: c })} /> : null}
             </View>
 
             <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>

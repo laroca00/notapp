@@ -103,7 +103,12 @@ export async function listPages(db: Db, notebookId: string): Promise<Page[]> {
   return db.getAllAsync<Page>('SELECT * FROM pages WHERE notebook_id = ? ORDER BY order_index', [notebookId]);
 }
 
-export async function appendPage(db: Db, notebookId: string, paper: PaperKind | null = null): Promise<Page> {
+export async function appendPage(
+  db: Db,
+  notebookId: string,
+  paper: PaperKind | null = null,
+  paperColor: string | null = null,
+): Promise<Page> {
   const max = await db.getFirstAsync<{ m: number | null }>(
     'SELECT MAX(order_index) AS m FROM pages WHERE notebook_id = ?',
     [notebookId],
@@ -115,16 +120,13 @@ export async function appendPage(db: Db, notebookId: string, paper: PaperKind | 
     drawing: null,
     ocr_text: '',
     paper,
-    paper_color: null,
+    paper_color: paperColor,
     updated_at: Date.now(),
   };
-  await db.runAsync('INSERT INTO pages (id, notebook_id, order_index, paper, updated_at) VALUES (?, ?, ?, ?, ?)', [
-    page.id,
-    notebookId,
-    page.order_index,
-    paper,
-    page.updated_at,
-  ]);
+  await db.runAsync(
+    'INSERT INTO pages (id, notebook_id, order_index, paper, paper_color, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [page.id, notebookId, page.order_index, paper, paperColor, page.updated_at],
+  );
   await touchNotebook(db, notebookId);
   return page;
 }
@@ -152,6 +154,14 @@ export async function deletePage(db: Db, pageId: string): Promise<string[]> {
 
 export async function setPagePaper(db: Db, pageId: string, paper: PaperKind | null, color: string | null): Promise<void> {
   await db.runAsync('UPDATE pages SET paper = ?, paper_color = ?, updated_at = ? WHERE id = ?', [paper, color, Date.now(), pageId]);
+}
+
+/** Makes `paper` the notebook default and resets every page to it (with one color). */
+export async function setNotebookPaper(db: Db, notebookId: string, paper: PaperKind, color: string | null): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('UPDATE notebooks SET paper = ?, updated_at = ? WHERE id = ?', [paper, Date.now(), notebookId]);
+    await db.runAsync('UPDATE pages SET paper = NULL, paper_color = ? WHERE notebook_id = ?', [color, notebookId]);
+  });
 }
 
 export async function savePageDrawing(db: Db, pageId: string, drawing: string, ocrText: string): Promise<void> {
