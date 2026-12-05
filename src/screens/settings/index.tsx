@@ -1,7 +1,9 @@
 import { router, Stack } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { SymbolView, type SFSymbol } from 'expo-symbols';
+import { useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { biometryType } from 'notebook-native';
 
 import { Row, Section, Segmented, SwitchRow } from '@/components/settings-ui';
 import { usePreferences } from '@/hooks/use-preferences';
@@ -9,12 +11,34 @@ import { PAPER_COLORS, PAPER_KINDS } from '@/paper/paper';
 import { PEN_PACKS } from '@/pens/packs';
 import { personal } from '@/personal/config';
 import { PHOTO_FRAMES } from '@/screens/notebook/photo-block';
+import { getSetting } from '@/db/settings';
+import { PinSetupSheet } from '@/lock/lock-sheets';
+import { hasPin } from '@/lock/pin';
+import { runAutoBackup } from '@/storage/auto-backup';
 import { pickAndRestoreBackup, shareBackup } from '@/storage/backup-files';
 import { colors } from '@/theme';
 
 export function Settings() {
   const db = useSQLiteContext();
   const { prefs, update, reload } = usePreferences();
+  const [pinSet, setPinSet] = useState(false);
+  const [pinSheet, setPinSheet] = useState(false);
+  const [lastAuto, setLastAuto] = useState<number | null>(null);
+  const bio = biometryType();
+
+  useEffect(() => {
+    hasPin(db).then(setPinSet);
+    getSetting<number | null>(db, 'lastAutoBackup', null).then(setLastAuto);
+  }, [db]);
+
+  const backupNow = async () => {
+    try {
+      setLastAuto(await runAutoBackup(db, true));
+      Alert.alert('Yedeklendi', "Dosyalar › Bu iPad'de › Pelin'in Defteri › Yedekler klasörüne kaydedildi.");
+    } catch (e) {
+      Alert.alert('Yedek alınamadı', (e as Error).message);
+    }
+  };
 
   const backup = async () => {
     try {
@@ -179,6 +203,64 @@ export function Settings() {
           ))}
         </Section>
 
+        <Section title="KALEM" footer="Bir çizginin sonunda kalemi yarım saniye sabit tutarsan çizgi düzgün bir şekle dönüşür: çizgi, daire, elips, üçgen, dikdörtgen ve çokgenler.">
+          <SwitchRow
+            icon="scribble.variable"
+            iconColor="#5b8def"
+            label="Çizileni şekle çevir"
+            value={prefs.shapeSnap}
+            onChange={(shapeSnap) => update({ shapeSnap })}
+          />
+          <SwitchRow
+            icon="hand.point.up.left.fill"
+            iconColor="#f2a93b"
+            label="Parmakla da çiz"
+            value={prefs.fingerDrawing}
+            onChange={(fingerDrawing) => update({ fingerDrawing })}
+            last
+          />
+        </Section>
+
+        <Section title="KİLİT" footer="Bir defteri kilitlemek için defterin içindeki ••• menüsünden 'Defteri kilitle'yi seç. Kilitli defterlerin kapağında asma kilit görünür.">
+          <Row
+            icon="lock.fill"
+            iconColor="#d9963b"
+            label={pinSet ? "PIN'i değiştir" : 'PIN oluştur'}
+            onPress={() => setPinSheet(true)}
+            last={bio === 'none'}
+          />
+          {bio !== 'none' ? (
+            <SwitchRow
+              icon={bio === 'touchID' ? 'touchid' : 'faceid'}
+              iconColor="#34c759"
+              label={`${bio === 'touchID' ? 'Touch ID' : 'Face ID'} ile aç`}
+              value={prefs.biometricUnlock}
+              onChange={(biometricUnlock) => update({ biometricUnlock })}
+              last
+            />
+          ) : null}
+        </Section>
+
+        <Section
+          title="OTOMATİK YEDEK"
+          footer={`Haftada bir, tüm defterler Dosyalar › Pelin'in Defteri › Yedekler klasörüne kaydedilir (son 3 yedek kalır).${
+            lastAuto ? ` Son yedek: ${new Date(lastAuto).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' })}.` : ''
+          }`}
+        >
+          <SwitchRow
+            icon="arrow.triangle.2.circlepath"
+            iconColor="#30b0c7"
+            label="Haftalık otomatik yedek"
+            value={prefs.autoBackup}
+            onChange={(autoBackup) => update({ autoBackup })}
+          />
+          <Row icon="externaldrive.fill.badge.checkmark" iconColor="#30b0c7" label="Şimdi yedekle" onPress={backupNow} last />
+        </Section>
+
+        <Section>
+          <Row icon="trash.fill" iconColor="#8e8e93" label="Çöp kutusu" onPress={() => router.push('/trash')} last />
+        </Section>
+
         <Section
           title="YEDEKLEME"
           footer="Yedek tek bir dosyadır: tüm defterler, fotoğraflar ve stickerlar. Dosyalar uygulamasına ya da iCloud Drive'a kaydet."
@@ -193,6 +275,15 @@ export function Settings() {
           </Section>
         ) : null}
       </ScrollView>
+      <PinSetupSheet
+        visible={pinSheet}
+        requireOld={pinSet}
+        onCancel={() => setPinSheet(false)}
+        onDone={() => {
+          setPinSheet(false);
+          setPinSet(true);
+        }}
+      />
     </>
   );
 }

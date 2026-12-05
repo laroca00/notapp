@@ -6,7 +6,7 @@ import { Alert, FlatList, Pressable, ScrollView, Text, useWindowDimensions, View
 
 import { NotebookCover } from '@/components/notebook-cover';
 import { notebookTags } from '@/covers/cover-style';
-import { deleteNotebook, listNotebooks } from '@/db/notebooks';
+import { listNotebooks, trashNotebook } from '@/db/notebooks';
 import { search, type SearchHit } from '@/db/search';
 import type { NotebookSummary } from '@/db/types';
 import { usePreferences } from '@/hooks/use-preferences';
@@ -14,7 +14,7 @@ import { getSetting } from '@/db/settings';
 import { personal } from '@/personal/config';
 import { greeting } from '@/personal/greeting';
 import { pendingSurprise } from '@/personal/surprises';
-import { deleteImages } from '@/storage/images';
+import { UnlockSheet } from '@/lock/lock-sheets';
 import { colors } from '@/theme';
 import { SearchResults } from './search-results';
 import { ShelfView } from './shelf';
@@ -39,6 +39,22 @@ export function Library() {
   const [now, setNow] = useState(() => new Date());
   const { prefs } = usePreferences();
   const surpriseChecked = useRef(false);
+  // A locked notebook waiting for Face ID / PIN, and where to go once it opens.
+  const [unlocking, setUnlocking] = useState<{ title: string; id: string; page?: number } | null>(null);
+
+  const goTo = (id: string, page?: number) =>
+    router.push({ pathname: '/notebook/[id]', params: { id, page: page ? String(page) : undefined } });
+
+  /** Opens a notebook, asking for Face ID / PIN first when it is locked. */
+  const open = (nb: { id: string; title: string; locked?: number }, page?: number) => {
+    if (nb.locked) setUnlocking({ title: nb.title, id: nb.id, page });
+    else goTo(nb.id, page);
+  };
+
+  const openHit = (hit: SearchHit) => {
+    const nb = notebooks?.find((n) => n.id === hit.notebookId);
+    open(nb ?? { id: hit.notebookId, title: hit.notebookTitle }, hit.pageNumber ?? undefined);
+  };
 
   const load = useCallback(async () => {
     setNotebooks(await listNotebooks(db));
@@ -86,13 +102,13 @@ export function Library() {
 
   const confirmDelete = () => {
     const count = selected.length;
-    Alert.alert(`${count} defter silinsin mi?`, 'Bu defterlerdeki tüm sayfalar ve fotoğraflar silinir.', [
+    Alert.alert(`${count} defter çöp kutusuna taşınsın mı?`, '30 gün içinde Ayarlar › Çöp kutusu bölümünden geri getirebilirsin.', [
       { text: 'Vazgeç', style: 'cancel' },
       {
-        text: 'Sil',
+        text: 'Çöpe at',
         style: 'destructive',
         onPress: async () => {
-          for (const id of selected) deleteImages(await deleteNotebook(db, id));
+          for (const id of selected) await trashNotebook(db, id);
           exitSelect();
           load();
         },
@@ -104,7 +120,7 @@ export function Library() {
   const activeFilter = tagFilter && usedTags.some((t) => t.name === tagFilter) ? tagFilter : null;
   const shown = (notebooks ?? []).filter((n) => !activeFilter || notebookTags(n).includes(activeFilter));
 
-  const openNotebook = (item: NotebookSummary) => (selecting ? toggle(item.id) : router.push(`/notebook/${item.id}`));
+  const openNotebook = (item: NotebookSummary) => (selecting ? toggle(item.id) : open(item));
   const editCover = (item: NotebookSummary) =>
     selecting ? toggle(item.id) : router.push({ pathname: '/cover', params: { id: item.id } });
 
@@ -180,7 +196,7 @@ export function Library() {
         }}
       />
       {query.trim() ? (
-        <SearchResults query={query} hits={hits} />
+        <SearchResults query={query} hits={hits} onOpen={openHit} />
       ) : prefs.libraryView === 'shelf' ? (
         <ShelfView
           notebooks={shown}
@@ -252,9 +268,18 @@ export function Library() {
               exitSelect();
             }}
           />
-          <BarButton label="Sil" icon="trash" destructive disabled={selected.length === 0} onPress={confirmDelete} />
+          <BarButton label="Çöpe at" icon="trash" destructive disabled={selected.length === 0} onPress={confirmDelete} />
         </View>
       ) : null}
+      <UnlockSheet
+        title={unlocking?.title ?? null}
+        onCancel={() => setUnlocking(null)}
+        onUnlocked={() => {
+          const target = unlocking;
+          setUnlocking(null);
+          if (target) goTo(target.id, target.page);
+        }}
+      />
     </>
   );
 }

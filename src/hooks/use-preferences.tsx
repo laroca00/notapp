@@ -18,6 +18,14 @@ export type Preferences = {
   tags: Tag[];
   /** Colors picked with the color picker, most recent first. */
   customColors: string[];
+  /** Holding the Pencil still at the end of a stroke turns it into a clean shape. */
+  shapeSnap: boolean;
+  /** Draw with a finger too (not only Apple Pencil). */
+  fingerDrawing: boolean;
+  /** Face ID / Touch ID for locked notebooks (the PIN always works). */
+  biometricUnlock: boolean;
+  /** Weekly backup to Files › Pelin'in Defteri › Yedekler. */
+  autoBackup: boolean;
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -29,6 +37,10 @@ export const DEFAULT_PREFERENCES: Preferences = {
   penPack: 'classic',
   photoFrame: 'polaroid',
   customColors: [],
+  shapeSnap: true,
+  fingerDrawing: false,
+  biometricUnlock: true,
+  autoBackup: true,
   tags: [
     { name: 'Okul', color: '#7aa6d8' },
     { name: 'Günlük', color: '#e59bb4' },

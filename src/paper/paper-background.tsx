@@ -13,10 +13,19 @@ const CELL = 28;
 const DAYS = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
 
 /** The printed part of a page: rules, grid, dots or a planner layout. */
-export const PaperBackground = memo(function PaperBackground({ kind, color }: { kind: PaperKind; color: string }) {
+export const PaperBackground = memo(function PaperBackground({
+  kind,
+  color,
+  height = PAGE_HEIGHT,
+}: {
+  kind: PaperKind;
+  color: string;
+  /** Page height in drawing units (pages come in several sizes). */
+  height?: number;
+}) {
   const t = paperTones(color);
   const W = PAGE_WIDTH;
-  const H = PAGE_HEIGHT;
+  const H = height;
 
   return (
     <Svg width={W} height={H} style={{ position: 'absolute', left: 0, top: 0 }} pointerEvents="none">

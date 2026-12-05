@@ -3,14 +3,14 @@ import type { Db } from './types';
 
 async function nextOrderIndex(db: Db, notebookId: string): Promise<number> {
   const row = await db.getFirstAsync<{ m: number | null }>(
-    'SELECT MAX(order_index) AS m FROM pages WHERE notebook_id = ?',
+    'SELECT MAX(order_index) AS m FROM pages WHERE notebook_id = ? AND deleted_at IS NULL',
     [notebookId],
   );
   return (row?.m ?? -1) + 1;
 }
 
 async function closeGap(db: Db, notebookId: string, removedIndex: number): Promise<void> {
-  await db.runAsync('UPDATE pages SET order_index = order_index - 1 WHERE notebook_id = ? AND order_index > ?', [
+  await db.runAsync('UPDATE pages SET order_index = order_index - 1 WHERE notebook_id = ? AND order_index > ? AND deleted_at IS NULL', [
     notebookId,
     removedIndex,
   ]);
@@ -27,7 +27,7 @@ export async function mergeNotebooks(db: Db, targetId: string, sourceIds: string
     let next = await nextOrderIndex(db, targetId);
     for (const sourceId of sources) {
       const pages = await db.getAllAsync<{ id: string }>(
-        'SELECT id FROM pages WHERE notebook_id = ? ORDER BY order_index',
+        'SELECT id FROM pages WHERE notebook_id = ? AND deleted_at IS NULL ORDER BY order_index',
         [sourceId],
       );
       for (const page of pages) {

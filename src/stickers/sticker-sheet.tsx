@@ -265,6 +265,7 @@ function DrawSticker({ visible, onClose, onSave }: { visible: boolean; onClose: 
               ref={canvas}
               style={{ flex: 1 }}
               page={{ key: `sticker-${key}`, drawing: null }}
+              pageSize={{ width: 380, height: 380 }}
               tool={{ kind: 'pen', color, width }}
               fingerDrawing
             />

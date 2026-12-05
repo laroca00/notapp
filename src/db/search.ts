@@ -70,9 +70,12 @@ export async function search(db: Db, query: string, limit = 50): Promise<SearchH
   }>(
     `SELECT s.kind, s.notebook_id, s.page_id, s.original, n.title, p.order_index
        FROM search_fts s
-       JOIN notebooks n ON n.id = s.notebook_id
+       JOIN notebooks n ON n.id = s.notebook_id AND n.deleted_at IS NULL
        LEFT JOIN pages p ON p.id = s.page_id
       WHERE search_fts MATCH ?
+        -- Pages of locked notebooks never show up in search; their titles still do.
+        AND (s.kind = 'notebook' OR n.locked = 0)
+        AND (p.id IS NULL OR p.deleted_at IS NULL)
       ORDER BY (s.kind = 'notebook') DESC, rank
       LIMIT ?`,
     [`folded: (${fts})`, limit],

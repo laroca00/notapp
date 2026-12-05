@@ -6,8 +6,8 @@ import { exportSnapshot, importSnapshot, parseSnapshot, snapshotFiles, type Snap
 import type { Db } from '@/db/types';
 import { readImageBase64, writeImageBase64 } from './images';
 
-/** Writes a full backup (database + images) to one JSON file and opens the share sheet. */
-export async function shareBackup(db: Db): Promise<void> {
+/** A full backup (database + images) as one JSON string. */
+export async function buildBackupJson(db: Db): Promise<string> {
   const base = await exportSnapshot(db);
   const images: Record<string, string> = {};
   for (const name of snapshotFiles(base)) {
@@ -15,10 +15,16 @@ export async function shareBackup(db: Db): Promise<void> {
     if (data) images[name] = data;
   }
   const snapshot: Snapshot = { ...base, images };
+  return JSON.stringify(snapshot);
+}
+
+/** Writes a full backup (database + images) to one JSON file and opens the share sheet. */
+export async function shareBackup(db: Db): Promise<void> {
+  const json = await buildBackupJson(db);
   const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
   const file = new File(Paths.cache, `Defter-yedek-${stamp}.json`);
   if (file.exists) file.delete();
-  await file.write(JSON.stringify(snapshot));
+  await file.write(json);
   await Sharing.shareAsync(file.uri, {
     mimeType: 'application/json',
     UTI: 'public.json',

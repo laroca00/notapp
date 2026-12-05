@@ -35,7 +35,16 @@ function Highlighted({ text, query }: { text: string; query: string }) {
   );
 }
 
-export function SearchResults({ query, hits }: { query: string; hits: SearchHit[] }) {
+export function SearchResults({
+  query,
+  hits,
+  onOpen,
+}: {
+  query: string;
+  hits: SearchHit[];
+  /** Opens the hit (the library checks the notebook lock first). */
+  onOpen?: (hit: SearchHit) => void;
+}) {
   return (
     <FlatList
       data={hits}
@@ -56,10 +65,12 @@ export function SearchResults({ query, hits }: { query: string; hits: SearchHit[
       renderItem={({ item }) => (
         <Pressable
           onPress={() =>
-            router.push({
-              pathname: '/notebook/[id]',
-              params: { id: item.notebookId, page: item.pageNumber ? String(item.pageNumber) : undefined },
-            })
+            onOpen
+              ? onOpen(item)
+              : router.push({
+                  pathname: '/notebook/[id]',
+                  params: { id: item.notebookId, page: item.pageNumber ? String(item.pageNumber) : undefined },
+                })
           }
           style={({ pressed }) => ({
             flexDirection: 'row',

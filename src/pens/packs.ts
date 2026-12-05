@@ -61,3 +61,16 @@ export function hexToHsv(hex: string): { h: number; s: number; v: number } {
 export function rememberColor(list: string[], color: string, max = 12): string[] {
   return [color, ...list.filter((c) => c.toLowerCase() !== color.toLowerCase())].slice(0, max);
 }
+
+/** #rrggbb + opacity (0–1) → #rrggbbaa. Opaque colors stay six digits. */
+export function withAlpha(hex: string, opacity: number): string {
+  const base = hex.length >= 7 ? hex.slice(0, 7) : hex;
+  if (opacity >= 0.999) return base;
+  const a = Math.round(Math.min(1, Math.max(0, opacity)) * 255)
+    .toString(16)
+    .padStart(2, '0');
+  return `${base}${a}`;
+}
+
+/** Highlighter colors: bright, meant to be drawn at half opacity. */
+export const HIGHLIGHTER_COLORS = ['#ffd400', '#ff2079', '#39ff14', '#00f0ff', '#ff8a00', '#b026ff', '#ff6b9d', '#7cfcff'];

@@ -70,6 +70,32 @@ const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+  // v4: shapes, audio notes, locked blocks and stacking order, page sizes and
+  // backgrounds (imported PDFs), locked notebooks, and the trash.
+  `
+  ALTER TABLE notebooks ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE notebooks ADD COLUMN deleted_at INTEGER;
+  ALTER TABLE pages ADD COLUMN size TEXT;
+  ALTER TABLE pages ADD COLUMN background TEXT;
+  ALTER TABLE pages ADD COLUMN deleted_at INTEGER;
+  CREATE TABLE blocks_v4 (
+    id TEXT PRIMARY KEY NOT NULL,
+    page_id TEXT NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+    type TEXT NOT NULL CHECK (type IN ('text', 'image', 'sticker', 'tape', 'shape', 'audio')),
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    ocr_text TEXT NOT NULL DEFAULT '',
+    rotation REAL NOT NULL DEFAULT 0,
+    style TEXT,
+    locked INTEGER NOT NULL DEFAULT 0,
+    z REAL NOT NULL DEFAULT 0
+  );
+  INSERT INTO blocks_v4 (id, page_id, type, x, y, w, h, content, ocr_text, rotation, style)
+    SELECT id, page_id, type, x, y, w, h, content, ocr_text, rotation, style FROM blocks ORDER BY rowid;
+  DROP TABLE blocks;
+  ALTER TABLE blocks_v4 RENAME TO blocks;
+  CREATE INDEX blocks_page ON blocks(page_id);
+  `,
 ];
 
 /** Brings the schema up to `upTo` (default: latest). Tests pass a lower value to simulate old installs. */

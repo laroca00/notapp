@@ -1,8 +1,9 @@
 import { SymbolView } from 'expo-symbols';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, Switch, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { askAssistant, assistantAvailability, resetAssistant, type AssistantAvailability } from 'notebook-native';
 
+import { Segmented } from '@/components/settings-ui';
 import { colors } from '@/theme';
 import { buildPrompt, QUICK_ACTIONS } from '@/utils/assistant-prompt';
 
@@ -14,6 +15,8 @@ type Props = {
   topInset: number;
   /** Text of the page currently on screen (typed text + handwriting + photo text). */
   getPageContext: () => Promise<{ number: number; text: string } | null>;
+  /** Text of every page in the notebook (for questions about all notes). */
+  getNotebookContext: () => Promise<{ number: number; text: string; label: string } | null>;
   onClose: () => void;
 };
 
@@ -26,25 +29,26 @@ const UNAVAILABLE: Record<NonNullable<AssistantAvailability['reason']>, string> 
   unknown: 'Apple Intelligence şu an kullanılamıyor.',
 };
 
-export function AiPanel({ notebookId, topInset, getPageContext, onClose }: Props) {
+export function AiPanel({ notebookId, topInset, getPageContext, getNotebookContext, onClose }: Props) {
   const availability = useMemo(() => assistantAvailability(), []);
   const conversationId = `nb-${notebookId}`;
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
-  const [usePage, setUsePage] = useState(true);
+  const [scope, setScope] = useState<'page' | 'notebook' | 'none'>('page');
   const [busy, setBusy] = useState(false);
   const scroll = useRef<ScrollViewInstance>(null);
 
   useEffect(() => () => resetAssistant(conversationId), [conversationId]);
 
-  const send = async (question: string) => {
+  const send = async (question: string, forced?: 'page' | 'notebook' | 'none') => {
+    const use = forced ?? scope;
     const q = question.trim();
     if (!q || busy) return;
     setInput('');
     setBusy(true);
     setMessages((m) => [...m, { role: 'user', text: q }, { role: 'assistant', text: '' }]);
     try {
-      const page = usePage ? await getPageContext() : null;
+      const page = use === 'page' ? await getPageContext() : use === 'notebook' ? await getNotebookContext() : null;
       await askAssistant(conversationId, buildPrompt(q, page), (text) => {
         setMessages((m) => [...m.slice(0, -1), { role: 'assistant', text }]);
       });
@@ -111,8 +115,8 @@ export function AiPanel({ notebookId, topInset, getPageContext, onClose }: Props
                   <Pressable
                     key={a.label}
                     onPress={() => {
-                      setUsePage(true);
-                      send(a.prompt);
+                      setScope('page');
+                      send(a.prompt, 'page');
                     }}
                     style={({ pressed }) => ({
                       padding: 12,
@@ -155,10 +159,15 @@ export function AiPanel({ notebookId, topInset, getPageContext, onClose }: Props
           </ScrollView>
 
           <View style={{ padding: 12, gap: 10, borderTopWidth: 0.5, borderTopColor: colors.separator }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Switch value={usePage} onValueChange={setUsePage} />
-              <Text style={{ color: colors.secondaryLabel, fontSize: 14 }}>Açık sayfayı da gönder</Text>
-            </View>
+            <Segmented
+              value={scope}
+              onChange={setScope}
+              options={[
+                { value: 'page', label: 'Bu sayfa' },
+                { value: 'notebook', label: 'Tüm defter' },
+                { value: 'none', label: 'Notsuz' },
+              ]}
+            />
             <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
               <TextInput
                 value={input}

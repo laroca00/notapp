@@ -2,7 +2,7 @@ import { indexNotebook, indexPage } from './search';
 import type { Block, CustomSticker, Db, Notebook, Page } from './types';
 
 export const BACKUP_FORMAT = 'defter-backup';
-export const BACKUP_VERSION = 2;
+export const BACKUP_VERSION = 3;
 
 export type Snapshot = {
   format: typeof BACKUP_FORMAT;
@@ -36,8 +36,11 @@ export async function exportSnapshot(db: Db): Promise<Omit<Snapshot, 'images'>> 
 export function snapshotFiles(snap: Omit<Snapshot, 'images'>): string[] {
   const files = new Set<string>();
   for (const b of snap.blocks) {
-    if (b.type === 'image') files.add(b.content);
+    if (b.type === 'image' || b.type === 'audio') files.add(b.content);
     if (b.type === 'sticker' && b.content.startsWith(CUSTOM_STICKER_PREFIX)) files.add(b.content.slice(CUSTOM_STICKER_PREFIX.length));
+  }
+  for (const p of snap.pages) {
+    if (p.background) files.add(p.background);
   }
   for (const n of snap.notebooks) {
     if (n.cover_image) files.add(n.cover_image);
@@ -78,7 +81,8 @@ export function parseSnapshot(json: string): Snapshot {
 
 /**
  * Replaces everything in the database with the snapshot and rebuilds the search
- * index. Version 1 backups lack the personalization columns; they get defaults.
+ * index. Older backups lack newer columns (personalization, lock, trash, page
+ * size, shapes); they get defaults.
  */
 export async function importSnapshot(db: Db, snap: Snapshot): Promise<void> {
   await db.withTransactionAsync(async () => {
@@ -87,8 +91,8 @@ export async function importSnapshot(db: Db, snap: Snapshot): Promise<void> {
     );
     for (const n of snap.notebooks) {
       await db.runAsync(
-        `INSERT INTO notebooks (id, title, cover_text, cover_color, cover_pattern, cover_image, cover_stickers, icon, tags, paper, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO notebooks (id, title, cover_text, cover_color, cover_pattern, cover_image, cover_stickers, icon, tags, paper, locked, deleted_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           n.id,
           n.title,
@@ -100,6 +104,8 @@ export async function importSnapshot(db: Db, snap: Snapshot): Promise<void> {
           n.icon ?? null,
           n.tags ?? null,
           n.paper ?? null,
+          n.locked ?? 0,
+          n.deleted_at ?? null,
           n.created_at,
           n.updated_at,
         ],
@@ -107,14 +113,27 @@ export async function importSnapshot(db: Db, snap: Snapshot): Promise<void> {
     }
     for (const p of snap.pages) {
       await db.runAsync(
-        'INSERT INTO pages (id, notebook_id, order_index, drawing, ocr_text, paper, paper_color, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        [p.id, p.notebook_id, p.order_index, p.drawing, p.ocr_text, p.paper ?? null, p.paper_color ?? null, p.updated_at],
+        `INSERT INTO pages (id, notebook_id, order_index, drawing, ocr_text, paper, paper_color, size, background, deleted_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          p.id,
+          p.notebook_id,
+          p.order_index,
+          p.drawing,
+          p.ocr_text,
+          p.paper ?? null,
+          p.paper_color ?? null,
+          p.size ?? null,
+          p.background ?? null,
+          p.deleted_at ?? null,
+          p.updated_at,
+        ],
       );
     }
     for (const b of snap.blocks) {
       await db.runAsync(
-        'INSERT INTO blocks (id, page_id, type, x, y, w, h, content, ocr_text, rotation, style) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [b.id, b.page_id, b.type, b.x, b.y, b.w, b.h, b.content, b.ocr_text, b.rotation ?? 0, b.style ?? null],
+        'INSERT INTO blocks (id, page_id, type, x, y, w, h, content, ocr_text, rotation, style, locked, z) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [b.id, b.page_id, b.type, b.x, b.y, b.w, b.h, b.content, b.ocr_text, b.rotation ?? 0, b.style ?? null, b.locked ?? 0, b.z ?? 0],
       );
     }
     for (const s of snap.customStickers) {
@@ -123,7 +142,7 @@ export async function importSnapshot(db: Db, snap: Snapshot): Promise<void> {
     for (const s of snap.settings) {
       await db.runAsync('INSERT INTO settings (key, value) VALUES (?, ?)', [s.key, s.value]);
     }
-    for (const n of snap.notebooks) await indexNotebook(db, n.id);
-    for (const p of snap.pages) await indexPage(db, p.id);
+    for (const n of snap.notebooks) if (!n.deleted_at) await indexNotebook(db, n.id);
+    for (const p of snap.pages) if (!p.deleted_at) await indexPage(db, p.id);
   });
 }

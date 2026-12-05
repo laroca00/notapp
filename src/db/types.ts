@@ -26,6 +26,8 @@ export type Notebook = {
   icon: string | null; // SF Symbol name
   tags: string | null; // JSON string[]
   paper: PaperKind | null; // default paper for pages
+  locked: number; // 1: opening needs Face ID / PIN
+  deleted_at: number | null; // in the trash since
   created_at: number;
   updated_at: number;
 };
@@ -53,10 +55,15 @@ export type Page = {
   ocr_text: string;
   paper: PaperKind | null; // null: use the notebook's paper
   paper_color: string | null;
+  /** Page size id (see src/paper/page-size.ts); null is A4 portrait. */
+  size: string | null;
+  /** Image file shown under everything (imported PDF page, photo). */
+  background: string | null;
+  deleted_at: number | null;
   updated_at: number;
 };
 
-export type BlockType = 'text' | 'image' | 'sticker' | 'tape';
+export type BlockType = 'text' | 'image' | 'sticker' | 'tape' | 'shape' | 'audio';
 
 export type Block = {
   id: string;
@@ -66,19 +73,36 @@ export type Block = {
   y: number;
   w: number;
   h: number;
-  /** text; image file name; sticker id (see src/stickers); tape pattern id */
+  /** text; image file name; sticker id (see src/stickers); tape pattern id; shape id; audio file name */
   content: string;
   ocr_text: string;
   rotation: number; // degrees
   style: string | null; // JSON, see BlockStyle
+  locked: number; // 1: can't be moved, resized or deleted until unlocked
+  z: number; // stacking order (higher is on top)
 };
 
 export type PhotoFrame = 'none' | 'polaroid' | 'tape' | 'rounded';
+
+export type LineDash = 'solid' | 'dashed' | 'dotted';
 
 export type BlockStyle = {
   frame?: PhotoFrame;
   caption?: string;
   color?: string;
+  // Shapes
+  stroke?: string;
+  fill?: string | null;
+  strokeWidth?: number;
+  dash?: LineDash;
+  text?: string;
+  textColor?: string;
+  fontSize?: number;
+  // Text blocks
+  bold?: boolean;
+  align?: 'left' | 'center' | 'right';
+  // Audio
+  duration?: number;
 };
 
 export type CustomSticker = { id: string; file: string; created_at: number };

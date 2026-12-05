@@ -14,8 +14,8 @@ import {
 
 export async function listNotebooks(db: Db): Promise<NotebookSummary[]> {
   return db.getAllAsync<NotebookSummary>(
-    `SELECT n.*, (SELECT COUNT(*) FROM pages p WHERE p.notebook_id = n.id) AS page_count
-       FROM notebooks n ORDER BY n.updated_at DESC`,
+    `SELECT n.*, (SELECT COUNT(*) FROM pages p WHERE p.notebook_id = n.id AND p.deleted_at IS NULL) AS page_count
+       FROM notebooks n WHERE n.deleted_at IS NULL ORDER BY n.updated_at DESC`,
     [],
   );
 }
@@ -78,12 +78,15 @@ export async function updateNotebook(db: Db, id: string, input: NotebookInput): 
   });
 }
 
-// Returns image file names that belonged to the notebook so the caller can delete them.
+// Permanently deletes a notebook. Returns the files (photos, audio, page
+// backgrounds, cover photo) that belonged to it so the caller can delete them.
 export async function deleteNotebook(db: Db, id: string): Promise<string[]> {
   const images = await db.getAllAsync<{ content: string }>(
     `SELECT b.content FROM blocks b JOIN pages p ON p.id = b.page_id
-      WHERE p.notebook_id = ? AND b.type = 'image'`,
-    [id],
+      WHERE p.notebook_id = ? AND b.type IN ('image', 'audio')
+     UNION ALL
+     SELECT background AS content FROM pages WHERE notebook_id = ? AND background IS NOT NULL`,
+    [id, id],
   );
   const nb = await db.getFirstAsync<{ cover_image: string | null }>('SELECT cover_image FROM notebooks WHERE id = ?', [id]);
   await db.withTransactionAsync(async () => {
@@ -100,7 +103,17 @@ export async function touchNotebook(db: Db, id: string): Promise<void> {
 }
 
 export async function listPages(db: Db, notebookId: string): Promise<Page[]> {
-  return db.getAllAsync<Page>('SELECT * FROM pages WHERE notebook_id = ? ORDER BY order_index', [notebookId]);
+  return db.getAllAsync<Page>('SELECT * FROM pages WHERE notebook_id = ? AND deleted_at IS NULL ORDER BY order_index', [
+    notebookId,
+  ]);
+}
+
+async function nextPageIndex(db: Db, notebookId: string): Promise<number> {
+  const max = await db.getFirstAsync<{ m: number | null }>(
+    'SELECT MAX(order_index) AS m FROM pages WHERE notebook_id = ? AND deleted_at IS NULL',
+    [notebookId],
+  );
+  return (max?.m ?? -1) + 1;
 }
 
 export async function appendPage(
@@ -108,29 +121,30 @@ export async function appendPage(
   notebookId: string,
   paper: PaperKind | null = null,
   paperColor: string | null = null,
+  extra: { size?: string | null; background?: string | null } = {},
 ): Promise<Page> {
-  const max = await db.getFirstAsync<{ m: number | null }>(
-    'SELECT MAX(order_index) AS m FROM pages WHERE notebook_id = ?',
-    [notebookId],
-  );
   const page: Page = {
     id: newId(),
     notebook_id: notebookId,
-    order_index: (max?.m ?? -1) + 1,
+    order_index: await nextPageIndex(db, notebookId),
     drawing: null,
     ocr_text: '',
     paper,
     paper_color: paperColor,
+    size: extra.size ?? null,
+    background: extra.background ?? null,
+    deleted_at: null,
     updated_at: Date.now(),
   };
   await db.runAsync(
-    'INSERT INTO pages (id, notebook_id, order_index, paper, paper_color, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-    [page.id, notebookId, page.order_index, paper, paperColor, page.updated_at],
+    'INSERT INTO pages (id, notebook_id, order_index, paper, paper_color, size, background, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [page.id, notebookId, page.order_index, paper, paperColor, page.size, page.background, page.updated_at],
   );
   await touchNotebook(db, notebookId);
   return page;
 }
 
+/** Permanently deletes a page. Returns its files (photos, audio, background) for deletion. */
 export async function deletePage(db: Db, pageId: string): Promise<string[]> {
   const page = await db.getFirstAsync<{ notebook_id: string; order_index: number }>(
     'SELECT notebook_id, order_index FROM pages WHERE id = ?',
@@ -138,18 +152,177 @@ export async function deletePage(db: Db, pageId: string): Promise<string[]> {
   );
   if (!page) return [];
   const images = await db.getAllAsync<{ content: string }>(
-    "SELECT content FROM blocks WHERE page_id = ? AND type = 'image'",
-    [pageId],
+    `SELECT content FROM blocks WHERE page_id = ? AND type IN ('image', 'audio')
+     UNION ALL SELECT background AS content FROM pages WHERE id = ? AND background IS NOT NULL`,
+    [pageId, pageId],
   );
+  const wasLive = await db.getFirstAsync<{ d: number | null }>('SELECT deleted_at AS d FROM pages WHERE id = ?', [pageId]);
   await db.withTransactionAsync(async () => {
     await db.runAsync("DELETE FROM search_fts WHERE kind = 'page' AND page_id = ?", [pageId]);
     await db.runAsync('DELETE FROM pages WHERE id = ?', [pageId]);
-    await db.runAsync('UPDATE pages SET order_index = order_index - 1 WHERE notebook_id = ? AND order_index > ?', [
-      page.notebook_id,
-      page.order_index,
-    ]);
+    if (wasLive && wasLive.d === null) {
+      await db.runAsync('UPDATE pages SET order_index = order_index - 1 WHERE notebook_id = ? AND order_index > ?', [
+        page.notebook_id,
+        page.order_index,
+      ]);
+    }
   });
   return images.map((i) => i.content);
+}
+
+export async function setPageSize(db: Db, pageId: string, size: string | null): Promise<void> {
+  await db.runAsync('UPDATE pages SET size = ?, updated_at = ? WHERE id = ?', [size, Date.now(), pageId]);
+}
+
+export async function setPageBackground(db: Db, pageId: string, background: string | null): Promise<void> {
+  await db.runAsync('UPDATE pages SET background = ?, updated_at = ? WHERE id = ?', [background, Date.now(), pageId]);
+}
+
+/** Moves a page to position `toIndex` (0-based) among the notebook's pages. */
+export async function reorderPage(db: Db, pageId: string, toIndex: number): Promise<void> {
+  const page = await db.getFirstAsync<{ notebook_id: string }>('SELECT notebook_id FROM pages WHERE id = ?', [pageId]);
+  if (!page) return;
+  const ids = (await listPages(db, page.notebook_id)).map((p) => p.id).filter((id) => id !== pageId);
+  ids.splice(Math.max(0, Math.min(toIndex, ids.length)), 0, pageId);
+  await db.withTransactionAsync(async () => {
+    for (let i = 0; i < ids.length; i++) {
+      await db.runAsync('UPDATE pages SET order_index = ? WHERE id = ?', [i, ids[i]]);
+    }
+  });
+  await touchNotebook(db, page.notebook_id);
+}
+
+/**
+ * Copies a page (ink, paper, blocks) right after the original. `copyFile`
+ * duplicates a photo/audio/background file and returns the new file name.
+ */
+export async function duplicatePage(db: Db, pageId: string, copyFile: (name: string) => Promise<string>): Promise<Page | null> {
+  const src = await db.getFirstAsync<Page>('SELECT * FROM pages WHERE id = ?', [pageId]);
+  if (!src) return null;
+  const blocks = await listBlocks(db, pageId);
+  const background = src.background ? await copyFile(src.background) : null;
+  const copies: Block[] = [];
+  for (const b of blocks) {
+    const content = b.type === 'image' || b.type === 'audio' ? await copyFile(b.content) : b.content;
+    copies.push({ ...b, id: newId(), content });
+  }
+  const page: Page = { ...src, id: newId(), order_index: src.order_index + 1, background, updated_at: Date.now() };
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      'UPDATE pages SET order_index = order_index + 1 WHERE notebook_id = ? AND order_index > ? AND deleted_at IS NULL',
+      [src.notebook_id, src.order_index],
+    );
+    await db.runAsync(
+      `INSERT INTO pages (id, notebook_id, order_index, drawing, ocr_text, paper, paper_color, size, background, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [page.id, page.notebook_id, page.order_index, page.drawing, page.ocr_text, page.paper, page.paper_color, page.size, page.background, page.updated_at],
+    );
+    for (const b of copies) {
+      await insertBlock(db, { ...b, page_id: page.id });
+    }
+    await indexPage(db, page.id);
+  });
+  await touchNotebook(db, page.notebook_id);
+  return page;
+}
+
+// MARK: Trash
+
+/** Moves a notebook to the trash (hidden everywhere, restorable for 30 days). */
+export async function trashNotebook(db: Db, id: string): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('UPDATE notebooks SET deleted_at = ? WHERE id = ?', [Date.now(), id]);
+    await removeNotebookIndex(db, id);
+  });
+}
+
+export async function restoreNotebook(db: Db, id: string): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('UPDATE notebooks SET deleted_at = NULL, updated_at = ? WHERE id = ?', [Date.now(), id]);
+    await indexNotebook(db, id);
+    const pages = await db.getAllAsync<{ id: string }>('SELECT id FROM pages WHERE notebook_id = ? AND deleted_at IS NULL', [id]);
+    for (const p of pages) await indexPage(db, p.id);
+  });
+}
+
+/** Moves a page to the trash and closes the gap it leaves. */
+export async function trashPage(db: Db, pageId: string): Promise<void> {
+  const page = await db.getFirstAsync<{ notebook_id: string; order_index: number }>(
+    'SELECT notebook_id, order_index FROM pages WHERE id = ? AND deleted_at IS NULL',
+    [pageId],
+  );
+  if (!page) return;
+  await db.withTransactionAsync(async () => {
+    await db.runAsync("DELETE FROM search_fts WHERE kind = 'page' AND page_id = ?", [pageId]);
+    await db.runAsync('UPDATE pages SET deleted_at = ?, order_index = -1 WHERE id = ?', [Date.now(), pageId]);
+    await db.runAsync(
+      'UPDATE pages SET order_index = order_index - 1 WHERE notebook_id = ? AND order_index > ? AND deleted_at IS NULL',
+      [page.notebook_id, page.order_index],
+    );
+  });
+}
+
+/** Puts a trashed page back at the end of its notebook (restoring the notebook too if needed). */
+export async function restorePage(db: Db, pageId: string): Promise<void> {
+  const page = await db.getFirstAsync<{ notebook_id: string }>('SELECT notebook_id FROM pages WHERE id = ?', [pageId]);
+  if (!page) return;
+  const nb = await db.getFirstAsync<{ deleted_at: number | null }>('SELECT deleted_at FROM notebooks WHERE id = ?', [
+    page.notebook_id,
+  ]);
+  if (nb?.deleted_at) await restoreNotebook(db, page.notebook_id);
+  const index = await nextPageIndex(db, page.notebook_id);
+  await db.runAsync('UPDATE pages SET deleted_at = NULL, order_index = ?, updated_at = ? WHERE id = ?', [index, Date.now(), pageId]);
+  await indexPage(db, pageId);
+  await touchNotebook(db, page.notebook_id);
+}
+
+export type TrashItem =
+  | { kind: 'notebook'; id: string; title: string; deletedAt: number; pageCount: number }
+  | { kind: 'page'; id: string; notebookId: string; notebookTitle: string; deletedAt: number; preview: string };
+
+export async function listTrash(db: Db): Promise<TrashItem[]> {
+  const notebooks = await db.getAllAsync<{ id: string; title: string; deleted_at: number; n: number }>(
+    `SELECT id, title, deleted_at, (SELECT COUNT(*) FROM pages p WHERE p.notebook_id = notebooks.id) AS n
+       FROM notebooks WHERE deleted_at IS NOT NULL`,
+    [],
+  );
+  const pages = await db.getAllAsync<{ id: string; notebook_id: string; title: string; deleted_at: number; ocr_text: string }>(
+    `SELECT p.id, p.notebook_id, n.title, p.deleted_at, p.ocr_text
+       FROM pages p JOIN notebooks n ON n.id = p.notebook_id
+      WHERE p.deleted_at IS NOT NULL AND n.deleted_at IS NULL`,
+    [],
+  );
+  const items: TrashItem[] = [
+    ...notebooks.map((n) => ({ kind: 'notebook' as const, id: n.id, title: n.title, deletedAt: n.deleted_at, pageCount: n.n })),
+    ...pages.map((p) => ({
+      kind: 'page' as const,
+      id: p.id,
+      notebookId: p.notebook_id,
+      notebookTitle: p.title,
+      deletedAt: p.deleted_at,
+      preview: p.ocr_text.slice(0, 80),
+    })),
+  ];
+  return items.sort((a, b) => b.deletedAt - a.deletedAt);
+}
+
+/** Permanently removes trash older than `maxAgeMs` (all of it with 0). Returns files to delete. */
+export async function purgeTrash(db: Db, maxAgeMs: number): Promise<string[]> {
+  const cutoff = Date.now() - maxAgeMs;
+  const files: string[] = [];
+  const nbs = await db.getAllAsync<{ id: string }>('SELECT id FROM notebooks WHERE deleted_at IS NOT NULL AND deleted_at <= ?', [cutoff]);
+  for (const n of nbs) files.push(...(await deleteNotebook(db, n.id)));
+  const pages = await db.getAllAsync<{ id: string }>('SELECT id FROM pages WHERE deleted_at IS NOT NULL AND deleted_at <= ?', [cutoff]);
+  for (const p of pages) files.push(...(await deletePage(db, p.id)));
+  return files;
+}
+
+// MARK: Lock
+
+export async function setNotebookLocked(db: Db, id: string, locked: boolean): Promise<void> {
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('UPDATE notebooks SET locked = ? WHERE id = ?', [locked ? 1 : 0, id]);
+  });
 }
 
 export async function setPagePaper(db: Db, pageId: string, paper: PaperKind | null, color: string | null): Promise<void> {
@@ -175,8 +348,32 @@ export async function savePageDrawing(db: Db, pageId: string, drawing: string, o
 }
 
 export async function listBlocks(db: Db, pageId: string): Promise<Block[]> {
-  // Insertion order = stacking order: later stickers sit on top of earlier ones.
-  return db.getAllAsync<Block>('SELECT * FROM blocks WHERE page_id = ? ORDER BY rowid', [pageId]);
+  // Stacking order: z first, then insertion order (later stickers sit on top).
+  return db.getAllAsync<Block>('SELECT * FROM blocks WHERE page_id = ? ORDER BY z, rowid', [pageId]);
+}
+
+async function insertBlock(db: Db, b: Block): Promise<void> {
+  await db.runAsync(
+    'INSERT INTO blocks (id, page_id, type, x, y, w, h, content, ocr_text, rotation, style, locked, z) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [b.id, b.page_id, b.type, b.x, b.y, b.w, b.h, b.content, b.ocr_text, b.rotation, b.style, b.locked, b.z],
+  );
+}
+
+/** Brings a block to the front (`front`) or sends it behind everything else. */
+export async function restackBlock(db: Db, id: string, front: boolean): Promise<number> {
+  const block = await db.getFirstAsync<{ page_id: string }>('SELECT page_id FROM blocks WHERE id = ?', [id]);
+  if (!block) return 0;
+  const row = await db.getFirstAsync<{ lo: number | null; hi: number | null }>(
+    'SELECT MIN(z) AS lo, MAX(z) AS hi FROM blocks WHERE page_id = ?',
+    [block.page_id],
+  );
+  const z = front ? (row?.hi ?? 0) + 1 : (row?.lo ?? 0) - 1;
+  await db.runAsync('UPDATE blocks SET z = ? WHERE id = ?', [z, id]);
+  return z;
+}
+
+export async function setPageBlocksLocked(db: Db, pageId: string, locked: boolean): Promise<void> {
+  await db.runAsync('UPDATE blocks SET locked = ? WHERE page_id = ?', [locked ? 1 : 0, pageId]);
 }
 
 export async function addBlock(
@@ -194,6 +391,7 @@ export async function addBlock(
     style?: string | null;
   },
 ): Promise<Block> {
+  const top = await db.getFirstAsync<{ hi: number | null }>('SELECT MAX(z) AS hi FROM blocks WHERE page_id = ?', [input.pageId]);
   const block: Block = {
     id: newId(),
     page_id: input.pageId,
@@ -206,11 +404,10 @@ export async function addBlock(
     ocr_text: input.ocrText ?? '',
     rotation: input.rotation ?? 0,
     style: input.style ?? null,
+    locked: 0,
+    z: (top?.hi ?? 0) + 1,
   };
-  await db.runAsync(
-    'INSERT INTO blocks (id, page_id, type, x, y, w, h, content, ocr_text, rotation, style) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [block.id, block.page_id, block.type, block.x, block.y, block.w, block.h, block.content, block.ocr_text, block.rotation, block.style],
-  );
+  await insertBlock(db, block);
   await indexPage(db, input.pageId);
   return block;
 }
@@ -218,7 +415,7 @@ export async function addBlock(
 export async function updateBlock(
   db: Db,
   id: string,
-  patch: Partial<Pick<Block, 'x' | 'y' | 'w' | 'h' | 'content' | 'ocr_text' | 'rotation' | 'style'>>,
+  patch: Partial<Pick<Block, 'x' | 'y' | 'w' | 'h' | 'content' | 'ocr_text' | 'rotation' | 'style' | 'locked' | 'z'>>,
 ): Promise<void> {
   const keys = Object.keys(patch) as (keyof typeof patch)[];
   if (keys.length === 0) return;

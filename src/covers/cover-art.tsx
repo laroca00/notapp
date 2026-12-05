@@ -7,6 +7,7 @@ import type { Tag } from '@/hooks/use-preferences';
 import { imageUri } from '@/storage/images';
 import { stickerAspect } from '@/stickers/catalog';
 import { StickerView } from '@/stickers/sticker-view';
+import { LockSticker } from '@/lock/lock-sticker';
 import { coverStickers, inkOn, luminance, notebookTags, parsePattern, type CoverData } from './cover-style';
 import { PatternLayer } from './pattern-layer';
 
@@ -160,6 +161,17 @@ export const CoverArt = memo(function CoverArt({ data, width, tags, hideStickers
                 </View>
               );
             })}
+
+        {data.locked ? (
+          // Locked notebooks wear a padlock sticker, slightly tilted like it was stuck on by hand.
+          <View
+            pointerEvents="none"
+            accessibilityLabel="Kilitli"
+            style={{ position: 'absolute', right: 10 * k, top: height * 0.42, transform: [{ rotate: '-8deg' }] }}
+          >
+            <LockSticker size={52 * k} animated={false} />
+          </View>
+        ) : null}
 
         {children}
       </View>

@@ -17,7 +17,8 @@
         "LSSupportsOpeningDocumentsInPlace": true,
         "NSPhotoLibraryUsageDescription": "Defterlerine fotoğraf ve sticker eklemek için galerine erişim gerekiyor.",
         "NSCameraUsageDescription": "Defterlerine fotoğraf çekip eklemek için kamera gerekiyor.",
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSFaceIDUsageDescription": "Kilitli defterlerini Face ID ile açmak için."
       }
     },
     "android": {
@@ -48,7 +49,15 @@
         }
       ],
       "expo-sqlite",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Defterine sesli not eklemek için mikrofon gerekiyor.",
+          "enableBackgroundPlayback": false,
+          "recordAudioAndroid": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

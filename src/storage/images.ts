@@ -51,3 +51,17 @@ export async function writeImageBase64(name: string, base64: string): Promise<vo
 export function newImageName(ext = '.png'): string {
   return `${newId()}${ext}`;
 }
+
+/** Copies a stored file (photo, audio, page background) and returns the copy's name. */
+export async function copyImage(name: string): Promise<string> {
+  const source = imageFile(name);
+  const ext = (source.extension || '.jpg').toLowerCase();
+  const copy = `${newId()}${ext}`;
+  if (source.exists) await source.copy(imageFile(copy));
+  return copy;
+}
+
+/** The images directory URI (for native code that writes files into it). */
+export function imagesDirUri(): string {
+  return imagesDir().uri;
+}

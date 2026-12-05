@@ -6,14 +6,18 @@ import Animated, { useAnimatedStyle, useSharedValue, ZoomIn } from 'react-native
 import { scheduleOnRN } from 'react-native-worklets';
 
 import type { Block } from '@/db/types';
-import { colors, PAGE_HEIGHT, PAGE_WIDTH } from '@/theme';
+import { colors, PAGE_WIDTH } from '@/theme';
 
 export type Frame = { x: number; y: number; w: number; h: number; rotation: number };
 
 type Props = {
   block: Block;
   scale: number;
+  /** Height of the page in drawing units (pages come in several sizes). */
+  pageHeight: number;
   selected: boolean;
+  /** Locked blocks can be selected (to unlock them) but not moved, resized or deleted. */
+  locked?: boolean;
   /** Keep the aspect ratio while resizing (photos, stickers). */
   keepAspect?: boolean;
   /**
@@ -44,7 +48,9 @@ export function BlockFrame(props: Props) {
   const {
     block,
     scale,
+    pageHeight,
     selected,
+    locked,
     keepAspect,
     free,
     onSelect,
@@ -62,6 +68,7 @@ export function BlockFrame(props: Props) {
   const rot = useSharedValue(block.rotation ?? 0);
   const start = useSharedValue({ x: 0, y: 0, w: 0, h: 0, rot: 0 });
 
+
   const commit = () => onChangeFrame({ x: x.value, y: y.value, w: w.value, h: h.value, rotation: rot.value });
 
   const snapshot = () => {
@@ -77,7 +84,7 @@ export function BlockFrame(props: Props) {
       const slackX = free ? w.value / 2 : 0;
       const slackY = free ? h.value / 2 : 0;
       x.value = Math.min(Math.max(-slackX, start.value.x + e.translationX / scale), PAGE_WIDTH - w.value + slackX);
-      y.value = Math.min(Math.max(-slackY, start.value.y + e.translationY / scale), PAGE_HEIGHT - (free ? slackY : 40));
+      y.value = Math.min(Math.max(-slackY, start.value.y + e.translationY / scale), pageHeight - (free ? slackY : 40));
     })
     .onEnd(() => scheduleOnRN(commit));
 
@@ -165,7 +172,7 @@ export function BlockFrame(props: Props) {
     <Animated.View style={style}>
       {/* The pop scales this inner layer so it doesn't fight the block's rotation. */}
       <Animated.View style={{ flex: 1 }} entering={pop ? ZoomIn.springify().damping(12).stiffness(200) : undefined}>
-        {selected && free ? (
+        {selected && free && !locked ? (
           <GestureDetector gesture={body}>
             <View style={{ flex: 1 }}>{content}</View>
           </GestureDetector>
@@ -180,18 +187,22 @@ export function BlockFrame(props: Props) {
                 position: 'absolute',
                 inset: -5,
                 borderWidth: 2,
-                borderColor: colors.tint,
+                borderColor: locked ? '#c99a2e' : colors.tint,
                 borderRadius: 8,
-                borderStyle: free ? 'dashed' : 'solid',
+                borderStyle: free || locked ? 'dashed' : 'solid',
               }}
             />
             <View style={{ position: 'absolute', top: -18, left: -18, flexDirection: 'row', gap: 8 }}>
-              <Handle icon="xmark" color="#ff3b30" label="Sil" onPress={onDelete} />
+              {locked ? (
+                <Handle icon="lock.fill" color="#c99a2e" label="Kilitli" onPress={onMenu ?? (() => {})} />
+              ) : (
+                <Handle icon="xmark" color="#ff3b30" label="Sil" onPress={onDelete} />
+              )}
               {onMenu ? (
                 <Handle icon="ellipsis" color={colors.tint as string} label="Seçenekler" onPress={onMenu} />
               ) : null}
             </View>
-            {free ? null : (
+            {free || locked ? null : (
               <GestureDetector gesture={move}>
                 <View
                   hitSlop={12}
@@ -210,7 +221,7 @@ export function BlockFrame(props: Props) {
                 </View>
               </GestureDetector>
             )}
-            {free ? (
+            {free && !locked ? (
               <GestureDetector gesture={spin}>
                 <View
                   hitSlop={12}
@@ -233,23 +244,25 @@ export function BlockFrame(props: Props) {
                 </View>
               </GestureDetector>
             ) : null}
-            <GestureDetector gesture={resize}>
-              <View
-                hitSlop={14}
-                accessibilityLabel="Boyutlandır"
-                style={{
-                  position: 'absolute',
-                  right: -14,
-                  bottom: -14,
-                  width: 24,
-                  height: 24,
-                  borderRadius: 12,
-                  backgroundColor: '#fff',
-                  borderWidth: 2,
-                  borderColor: colors.tint,
-                }}
-              />
-            </GestureDetector>
+            {locked ? null : (
+              <GestureDetector gesture={resize}>
+                <View
+                  hitSlop={14}
+                  accessibilityLabel="Boyutlandır"
+                  style={{
+                    position: 'absolute',
+                    right: -14,
+                    bottom: -14,
+                    width: 24,
+                    height: 24,
+                    borderRadius: 12,
+                    backgroundColor: '#fff',
+                    borderWidth: 2,
+                    borderColor: colors.tint,
+                  }}
+                />
+              </GestureDetector>
+            )}
           </>
         ) : null}
       </Animated.View>
@@ -263,7 +276,7 @@ function Handle({
   label,
   onPress,
 }: {
-  icon: 'xmark' | 'ellipsis';
+  icon: 'xmark' | 'ellipsis' | 'lock.fill';
   color: string;
   label: string;
   onPress: () => void;

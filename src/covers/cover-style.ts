@@ -94,7 +94,7 @@ export function inkOn(hex: string): { ink: string; soft: string } {
 export type CoverData = Pick<
   Notebook,
   'title' | 'cover_text' | 'cover_color' | 'cover_pattern' | 'cover_image' | 'cover_stickers' | 'icon' | 'tags'
->;
+> & { locked?: number };
 
 export function coverStickers(nb: Pick<Notebook, 'cover_stickers'>): CoverSticker[] {
   return parseJson<CoverSticker[]>(nb.cover_stickers, []);
